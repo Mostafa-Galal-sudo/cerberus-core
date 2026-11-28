@@ -225,7 +225,7 @@ def test_open_db_migrates_legacy_mqtt_events_with_correlation_columns(tmp_path):
     conn = db.open_db(legacy)
     try:
         columns = {row[1] for row in conn.execute("PRAGMA table_info(mqtt_events)")}
-        assert {"correlation_id", "injector_id"} <= columns
+        assert {"correlation_id", "injector_id", "protocol"} <= columns
         db.save_event(conn, {
             "ts_utc": db.utc_now(),
             "device_id": "esp32_temp_01",
@@ -239,10 +239,11 @@ def test_open_db_migrates_legacy_mqtt_events_with_correlation_columns(tmp_path):
             "injector_id": "e2-inj-1",
         })
         row = conn.execute(
-            "SELECT correlation_id, injector_id FROM mqtt_events"
+            "SELECT correlation_id, injector_id, protocol FROM mqtt_events"
         ).fetchone()
         assert row["correlation_id"] == "E2-e2-inj-1-0000"
         assert row["injector_id"] == "e2-inj-1"
+        assert row["protocol"] == "mqtt"
     finally:
         conn.close()
 

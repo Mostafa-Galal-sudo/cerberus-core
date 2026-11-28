@@ -1,6 +1,6 @@
 # CERBERUS acceptance stress benchmark
 
-Generated 2026-11-28T08:21:30+00:00 · simulation-only · no external targets
+Generated 2026-11-28T13:46:18+00:00 · simulation-only · no external targets
 
 | Section | Gate | Result |
 |---|---|---|
@@ -18,6 +18,13 @@ Generated 2026-11-28T08:21:30+00:00 · simulation-only · no external targets
 | dataset | benchmark_completed | PASS |
 | dataset | hybrid_f1_at_least_0_85 | PASS |
 | dataset | hybrid_fpr_at_most_0_10 | PASS |
+| protocol | all_protocol_gates_pass | PASS |
+| protocol | each_protocol_detects_attacks | PASS |
+| protocol | each_protocol_fpr_within_limit | PASS |
+| protocol | mqtt_events_untouched | PASS |
+| protocol | mqtt_detector_contract_unchanged | PASS |
+| protocol | dashboard_reads_same_protocol_counts | PASS |
+| protocol | mqtt_kpi_not_redefined | PASS |
 | live | launcher_started | PASS |
 | live | exit_code_zero | PASS |
 | live | db_integrity_ok | PASS |
@@ -70,9 +77,9 @@ Generated 2026-11-28T08:21:30+00:00 · simulation-only · no external targets
   "tool_success_rate": 1.0,
   "fallbacks": 0,
   "tokens": 1500,
-  "latency_ms_p50": 3219.58,
-  "latency_ms_p95": 10837.46,
-  "latency_ms_max": 44639.17
+  "latency_ms_p50": 2775.16,
+  "latency_ms_p95": 9704.36,
+  "latency_ms_max": 45438.54
 }
 ```
 
@@ -86,7 +93,61 @@ Generated 2026-11-28T08:21:30+00:00 · simulation-only · no external targets
   "hybrid_f1": 0.9793,
   "hybrid_fpr": 0.06,
   "rules_f1": 0.9789,
-  "elapsed_s": 323.92
+  "elapsed_s": 378.41
+}
+```
+
+### protocol
+
+```json
+{
+  "per_protocol": {
+    "http": {
+      "recall": 1.0,
+      "fpr": 0.0,
+      "f1": 1.0,
+      "rule_hits": 5.0
+    },
+    "coap": {
+      "recall": 1.0,
+      "fpr": 0.0,
+      "f1": 1.0,
+      "rule_hits": 5.0
+    },
+    "dns": {
+      "recall": 1.0,
+      "fpr": 0.0,
+      "f1": 1.0,
+      "rule_hits": 5.0
+    }
+  },
+  "attack_events": {
+    "coap": 336,
+    "dns": 336,
+    "http": 336
+  },
+  "benign_events": {
+    "coap": 144,
+    "dns": 144,
+    "http": 144
+  },
+  "mqtt_events_written": 0,
+  "dashboard_protocol_counts": {
+    "coap": 480,
+    "dns": 480,
+    "http": 480
+  },
+  "dashboard_attack_labels": {
+    "coap": 336,
+    "dns": 336,
+    "http": 336
+  },
+  "health_protocol_counts": {
+    "coap": 480,
+    "dns": 480,
+    "http": 480
+  },
+  "health_total_events": 0
 }
 ```
 
@@ -97,12 +158,12 @@ Generated 2026-11-28T08:21:30+00:00 · simulation-only · no external targets
   "injectors": 5,
   "stop_after_seconds": 90,
   "exit_code": 0,
-  "elapsed_s": 180.47,
-  "db_path": "F:\\UserData\\Downloads\\Cerberus\\cerberus-core\\data\\lab\\live_traffic_20261128_101554.db",
-  "events": 493,
+  "elapsed_s": 165.29,
+  "db_path": "F:\\UserData\\Downloads\\Cerberus\\cerberus-core\\data\\lab\\live_traffic_20261128_154057.db",
+  "events": 494,
   "incidents": 23,
-  "events_per_s": 2.73,
-  "incidents_per_s": 0.127,
+  "events_per_s": 2.99,
+  "incidents_per_s": 0.139,
   "attack_correlations": 20,
   "matched_correlations": 20,
   "correlation_completeness": 1.0,
@@ -112,10 +173,10 @@ Generated 2026-11-28T08:21:30+00:00 · simulation-only · no external targets
     "fallback": 23
   },
   "integrity_check": "ok",
-  "detection_to_incident_ms_p50": 5400.0,
-  "detection_to_incident_ms_p95": 14121.0,
+  "detection_to_incident_ms_p50": 2288.0,
+  "detection_to_incident_ms_p95": 7342.0,
   "error_markers": [],
-  "log_tail": "ng Cerberus SOC Dashboard on http://127.0.0.1:8000\n    [OK] Dashboard live (E2 concurrent simulated SOC) -- total_events=157  open_incidents=1\n    [OK] Release token (X-Cerberus-Token): [REDACTED]\n\n============================================================\n  Cerberus SOC Dashboard:  http://127.0.0.1:8000\n\n  API endpoints:\n    /api/health      -- system health + KPIs\n    /api/overview    -- device grid + KPIs\n    /api/incidents   -- all incidents\n    /api/isolations  -- isolation registry\n    /api/audit       -- policy audit log\n    /api/capture     -- E6 pcap-backed capture status\n    /api/stream      -- SSE live feed\n\n  Live DB: F:\\UserData\\Downloads\\Cerberus\\cerberus-core\\data\\lab\\live_traffic_20261128_101554.db\n  Component logs: C:\\Users\\mosta\\AppData\\Local\\Temp\\cerberus_live_*.out.log\n  Press Ctrl+C to stop the entire simulated SOC.\n============================================================\n\n    [!!] StopAfterSeconds=90 reached; draining injected attacks through the worker\n  Live run summary: events=493 incidents=23 open_incidents=13 active_isolations=5 denies=13 attacks=20 event_correlations=20 audit_correlations=20 event_injectors=5 audit_injectors=5\n\nDashboard stopped.\n\n"
+  "log_tail": "  [OK] Dashboard live (E2 concurrent simulated SOC) -- total_events=157  open_incidents=3\n    [OK] Release token (X-Cerberus-Token): [REDACTED]\n\n============================================================\n  Cerberus SOC Dashboard:  http://127.0.0.1:8000\n\n  API endpoints:\n    /api/health      -- system health + KPIs\n    /api/overview    -- device grid + KPIs\n    /api/incidents   -- all incidents\n    /api/isolations  -- isolation registry\n    /api/audit       -- policy audit log\n    /api/capture     -- E6 pcap-backed capture status\n    /api/protocols   -- E4 per-protocol event counts\n    /api/stream      -- SSE live feed\n\n  Live DB: F:\\UserData\\Downloads\\Cerberus\\cerberus-core\\data\\lab\\live_traffic_20261128_154057.db\n  Component logs: C:\\Users\\mosta\\AppData\\Local\\Temp\\cerberus_live_*.out.log\n  Press Ctrl+C to stop the entire simulated SOC.\n============================================================\n\n    [!!] StopAfterSeconds=90 reached; draining injected attacks through the worker\n  Live run summary: events=494 incidents=23 open_incidents=13 active_isolations=5 denies=13 attacks=20 event_correlations=20 audit_correlations=20 event_injectors=5 audit_injectors=5\n\nDashboard stopped.\n\n"
 }
 ```
 
@@ -124,19 +185,19 @@ Generated 2026-11-28T08:21:30+00:00 · simulation-only · no external targets
 ```json
 {
   "exit_code": 0,
-  "elapsed_s": 156.28,
-  "pcap": "F:\\UserData\\Downloads\\Cerberus\\cerberus-core\\data\\lab\\captures\\cerberus_lab_20261128T081854Z.pcap",
-  "metadata_sheet": "F:\\UserData\\Downloads\\Cerberus\\cerberus-core\\data\\lab\\captures\\cerberus_lab_20261128T081854Z.meta.json",
-  "markdown_sheet": "F:\\UserData\\Downloads\\Cerberus\\cerberus-core\\data\\lab\\captures\\cerberus_lab_20261128T081854Z.meta.md",
+  "elapsed_s": 158.11,
+  "pcap": "F:\\UserData\\Downloads\\Cerberus\\cerberus-core\\data\\lab\\captures\\cerberus_lab_20261128T134340Z.pcap",
+  "metadata_sheet": "F:\\UserData\\Downloads\\Cerberus\\cerberus-core\\data\\lab\\captures\\cerberus_lab_20261128T134340Z.meta.json",
+  "markdown_sheet": "F:\\UserData\\Downloads\\Cerberus\\cerberus-core\\data\\lab\\captures\\cerberus_lab_20261128T134340Z.meta.md",
   "artifacts_exist": true,
   "status": "complete",
   "filter": "tcp port 1883 or tcp port 8000 or udp port 1883",
-  "sha256": "b0a9694fbe28c40fa88bbd5606c3c6772a0de1bc69b94ba3df07c17403212c77",
+  "sha256": "a953a1bf5379d416bb351a740155a26b2b77f2aac71f348e934194d3eef88016",
   "sha256_matches_pcap": true,
-  "packets": 1963,
+  "packets": 2195,
   "protocols": {
-    "TCP": 1022,
-    "MQTT": 931,
+    "TCP": 1137,
+    "MQTT": 1048,
     "HTTP": 5,
     "HTTP/JSON": 5
   },
@@ -144,8 +205,8 @@ Generated 2026-11-28T08:21:30+00:00 · simulation-only · no external targets
   "lab_only": true,
   "dashboard_source": "pcap",
   "dashboard_same_traffic": true,
-  "dashboard_packets": 1963,
-  "log_tail": "ress Ctrl+C to stop the entire simulated SOC.\n============================================================\n\n    [!!] StopAfterSeconds=90 reached; draining injected attacks through the worker\n\n==> Finalizing E6 lab capture\n  [capture] started F:\\UserData\\Downloads\\Cerberus\\cerberus-core\\data\\lab\\captures\\cerberus_lab_20261128T081854Z.pcap\n  [capture] metadata F:\\UserData\\Downloads\\Cerberus\\cerberus-core\\data\\lab\\captures\\cerberus_lab_20261128T081854Z.meta.json\n  {\"status\": \"complete\", \"pcap\": \"F:\\\\UserData\\\\Downloads\\\\Cerberus\\\\cerberus-core\\\\data\\\\lab\\\\captures\\\\cerberus_lab_20261128T081854Z.pcap\", \"metadata\": \"F:\\\\UserData\\\\Downloads\\\\Cerberus\\\\cerberus-core\\\\data\\\\lab\\\\captures\\\\cerberus_lab_20261128T081854Z.meta.json\", \"packets\": 1963, \"lab_only\": true}\n    [OK] Capture artifacts: F:\\UserData\\Downloads\\Cerberus\\cerberus-core\\data\\lab\\captures\\cerberus_lab_20261128T081854Z.pcap ; F:\\UserData\\Downloads\\Cerberus\\cerberus-core\\data\\lab\\captures\\cerberus_lab_20261128T081854Z.meta.md\n  Live run summary: events=426 incidents=20 open_incidents=10 active_isolations=5 denies=10 attacks=17 event_correlations=17 audit_correlations=17 event_injectors=5 audit_injectors=5\n\nDashboard stopped.\n\n"
+  "dashboard_packets": 2195,
+  "log_tail": "ress Ctrl+C to stop the entire simulated SOC.\n============================================================\n\n    [!!] StopAfterSeconds=90 reached; draining injected attacks through the worker\n\n==> Finalizing E6 lab capture\n  [capture] started F:\\UserData\\Downloads\\Cerberus\\cerberus-core\\data\\lab\\captures\\cerberus_lab_20261128T134340Z.pcap\n  [capture] metadata F:\\UserData\\Downloads\\Cerberus\\cerberus-core\\data\\lab\\captures\\cerberus_lab_20261128T134340Z.meta.json\n  {\"status\": \"complete\", \"pcap\": \"F:\\\\UserData\\\\Downloads\\\\Cerberus\\\\cerberus-core\\\\data\\\\lab\\\\captures\\\\cerberus_lab_20261128T134340Z.pcap\", \"metadata\": \"F:\\\\UserData\\\\Downloads\\\\Cerberus\\\\cerberus-core\\\\data\\\\lab\\\\captures\\\\cerberus_lab_20261128T134340Z.meta.json\", \"packets\": 2195, \"lab_only\": true}\n    [OK] Capture artifacts: F:\\UserData\\Downloads\\Cerberus\\cerberus-core\\data\\lab\\captures\\cerberus_lab_20261128T134340Z.pcap ; F:\\UserData\\Downloads\\Cerberus\\cerberus-core\\data\\lab\\captures\\cerberus_lab_20261128T134340Z.meta.md\n  Live run summary: events=486 incidents=23 open_incidents=13 active_isolations=5 denies=13 attacks=20 event_correlations=20 audit_correlations=20 event_injectors=5 audit_injectors=5\n\nDashboard stopped.\n\n"
 }
 ```
 
@@ -154,8 +215,9 @@ Generated 2026-11-28T08:21:30+00:00 · simulation-only · no external targets
 - Adapter section uses injected failures only; no provider key is required.
 - Ollama section calls the real local OpenAI-compatible endpoint when reachable.
 - Dataset section samples CICIoT2023 at file level and never trains on attack rows.
+- Protocol section generates labelled HTTP/CoAP/DNS events, checks recall/FPR per protocol, and confirms MQTT rows and detector contracts are unchanged.
 - Live section runs `demo.ps1 -Live` against a fresh SQLite DB and inspects it afterwards.
 - Capture section runs `demo.ps1 -Live -Capture` and checks the pcap, sheet, and dashboard read-back.
-- CLI: `src/evaluation/stress_benchmark.py --sections adapter,ollama,dataset,live,capture --ollama-requests 20 --dataset-rows 200 --live-injectors 5 --live-seconds 90 --capture-seconds 150`
+- CLI: `src/evaluation/stress_benchmark.py --sections adapter,ollama,dataset,protocol,live,capture --ollama-requests 20 --dataset-rows 200 --live-injectors 5 --live-seconds 90 --capture-seconds 150`
 
 **Overall:** PASS

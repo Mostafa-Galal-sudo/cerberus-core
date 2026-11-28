@@ -6,6 +6,7 @@ human-readable Markdown report under ``results/``:
 - adapter: fault injection, retry, circuit breaker, budget, secret hygiene, A/B
 - ollama: real local provider latency, JSON validity, tool-call reliability
 - dataset: sampled CICIoT2023 detection benchmark (no leakage, file-level split)
+- protocol: labelled HTTP/CoAP/DNS E4 detection benchmark and dashboard read-back
 - live: real ``demo.ps1 -Live -ConcurrentInjectors N`` run and DB forensics
 - capture: real ``demo.ps1 -Live -Capture`` run, pcap forensics, and dashboard read-back
 
@@ -248,6 +249,27 @@ def adapter_section() -> dict[str, Any]:
     return {"metrics": metrics, "gates": gates}
 
 
+def _unload_ollama_models(names: list[str]) -> None:
+    """Release model memory before the dataset section on constrained hosts."""
+    for name in names:
+        if not name:
+            continue
+        try:
+            payload = json.dumps({"model": name, "keep_alive": 0}).encode("utf-8")
+            request = urllib.request.Request(
+                f"{OLLAMA_BASE}/api/generate",
+                data=payload,
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            with urllib.request.urlopen(request, timeout=10) as response:
+                response.read()
+        except Exception:
+            # The section's gates already record provider reachability; unloading
+            # is a memory hygiene step and must never fake a gate result.
+            pass
+
+
 def ollama_section(requests: int) -> dict[str, Any]:
     try:
         with urllib.request.urlopen(f"{OLLAMA_BASE}/api/tags", timeout=2) as response:
@@ -342,6 +364,7 @@ def ollama_section(requests: int) -> dict[str, Any]:
         "tool_calls_at_least_90pct": tool_rate >= 0.90 if tool_requests else True,
         "p95_latency_under_30s": metrics["latency_ms_p95"] <= 30000,
     }
+    _unload_ollama_models(names)
     return {"metrics": metrics, "gates": gates}
 
 
@@ -368,6 +391,76 @@ def dataset_section(rows: int) -> dict[str, Any]:
         "benchmark_completed": True,
         "hybrid_f1_at_least_0_85": metrics["hybrid_f1"] >= 0.85,
         "hybrid_fpr_at_most_0_10": metrics["hybrid_fpr"] <= 0.10,
+    }
+    return {"metrics": metrics, "gates": gates}
+
+
+def protocol_section() -> dict[str, Any]:
+    """Hard-gated E4 benchmark: labelled per-protocol detection, no MQTT writes."""
+    from fastapi.testclient import TestClient
+
+    from src.dashboard import create_app
+    from src.detection.features import FEATURE_NAMES
+    from src.detection.rules_engine import MQTT_RULES, RULE_SETS
+    from src.evaluation.protocol_benchmark import evaluate
+
+    expected_mqtt_features = (
+        "event_count", "rate_per_sec", "payload_mean", "payload_std", "payload_max",
+        "payload_min", "gap_mean", "gap_std", "gap_cv", "topic_count",
+        "topic_entropy", "qos_mean", "publish_share", "size_diversity",
+    )
+    with tempfile.TemporaryDirectory() as tmp:
+        db_path = Path(tmp) / "e4.db"
+        result = evaluate(db_path)
+        app = create_app(db_path=db_path)
+        with TestClient(app) as client:
+            api = client.get("/api/protocols").json()
+            health = client.get("/api/health").json()
+
+    per_protocol = {
+        protocol: {
+            "recall": round(float(row["recall"]), 4),
+            "fpr": round(float(row["fpr"]), 4),
+            "f1": round(float(row["f1"]), 4),
+            "rule_hits": row["attack_rule_hit_mean"],
+        }
+        for protocol, row in result["per_protocol"].items()
+    }
+    totals = {
+        protocol: result["attack_events"].get(protocol, 0)
+        + result["benign_events"].get(protocol, 0)
+        for protocol in per_protocol
+    }
+    mqtt_contract_unchanged = (
+        tuple(FEATURE_NAMES) == expected_mqtt_features
+        and tuple(RULE_SETS["mqtt"]) == tuple(MQTT_RULES)
+    )
+    metrics = {
+        "per_protocol": per_protocol,
+        "attack_events": result["attack_events"],
+        "benign_events": result["benign_events"],
+        "mqtt_events_written": result["mqtt_events"],
+        "dashboard_protocol_counts": api.get("counts", {}),
+        "dashboard_attack_labels": api.get("attack_labels", {}),
+        "health_protocol_counts": health.get("protocol_events", {}),
+        "health_total_events": health.get("total_events"),
+    }
+    gates = {
+        "all_protocol_gates_pass": all(result["gates"].values()),
+        "each_protocol_detects_attacks": all(
+            row["recall"] >= 0.90 for row in per_protocol.values()
+        ),
+        "each_protocol_fpr_within_limit": all(
+            row["fpr"] <= 0.10 for row in per_protocol.values()
+        ),
+        "mqtt_events_untouched": result["mqtt_events"] == 0,
+        "mqtt_detector_contract_unchanged": mqtt_contract_unchanged,
+        "dashboard_reads_same_protocol_counts": (
+            api.get("counts", {}) == totals
+            and api.get("attack_labels", {}) == result["attack_events"]
+            and health.get("protocol_events", {}) == totals
+        ),
+        "mqtt_kpi_not_redefined": health.get("total_events") == 0,
     }
     return {"metrics": metrics, "gates": gates}
 
@@ -625,6 +718,7 @@ def render(results: dict[str, Any], args: argparse.Namespace) -> str:
         "- Adapter section uses injected failures only; no provider key is required.",
         "- Ollama section calls the real local OpenAI-compatible endpoint when reachable.",
         "- Dataset section samples CICIoT2023 at file level and never trains on attack rows.",
+        "- Protocol section generates labelled HTTP/CoAP/DNS events, checks recall/FPR per protocol, and confirms MQTT rows and detector contracts are unchanged.",
         "- Live section runs `demo.ps1 -Live` against a fresh SQLite DB and inspects it afterwards.",
         "- Capture section runs `demo.ps1 -Live -Capture` and checks the pcap, sheet, and dashboard read-back.",
         f"- CLI: `{args.command}`",
@@ -653,6 +747,7 @@ def main() -> int:
         "adapter": adapter_section,
         "ollama": lambda: ollama_section(args.ollama_requests),
         "dataset": lambda: dataset_section(args.dataset_rows),
+        "protocol": protocol_section,
         "live": lambda: live_section(args.live_injectors, args.live_seconds),
         "capture": lambda: capture_section(
             args.live_injectors, args.live_seconds,
@@ -660,7 +755,7 @@ def main() -> int:
         ),
     }
     results = {"generated_utc": utcnow(), "sections": {}}
-    for name in ("adapter", "ollama", "dataset", "live", "capture"):
+    for name in ("adapter", "ollama", "dataset", "protocol", "live", "capture"):
         if name in enabled:
             print(f"[stress] running {name} ...", flush=True)
             results["sections"][name] = runners[name]()

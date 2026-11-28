@@ -8,7 +8,9 @@ param(
     [int]$ConcurrentInjectors = 1,
     [int]$StopAfterSeconds = 0,
     [switch]$Capture,
-    [int]$CaptureSeconds = 0
+    [int]$CaptureSeconds = 0,
+    [switch]$ProtocolIngest,
+    [int]$ProtocolBaselineWindows = 6
 )
 
 # ============================================================
@@ -17,6 +19,7 @@ param(
 #       .\demo.ps1 -Live      -> E1 continuous simulated SOC
 #       .\demo.ps1 -Live -ConcurrentInjectors 5 -> E2 concurrent attacks
 #       .\demo.ps1 -Live -Capture            -> E6 lab-only pcap + dashboard reads it
+#       .\demo.ps1 -Live -ProtocolIngest     -> E4 HTTP/CoAP/DNS labelled telemetry + detectors
 #  Works in fallback mode (no API keys needed).
 # ============================================================
 
@@ -96,6 +99,10 @@ if ($Capture -and -not $Live) {
 }
 if ($Capture -and $CaptureSeconds -le 0) {
     $CaptureSeconds = if ($StopAfterSeconds -gt 0) { $StopAfterSeconds + 30 } else { 120 }
+}
+if ($ProtocolIngest -and -not $Live) {
+    Write-Error "-ProtocolIngest requires -Live (E4 events belong to a fresh live lab DB)"
+    exit 1
 }
 if (-not (Test-Path $Venv)) {
     Write-Error "Virtual env not found at $Venv. Create it with: python -m venv .venv"
@@ -189,6 +196,19 @@ if ($Live) {
     if (-not (Wait-LogLine $worker.Out '[worker] ready' 'worker' -Timeout 60)) { Stop-LiveProcs; exit 1 }
     if ($ConcurrentInjectors -gt 1) { Write-Ok "Detection worker ready (correlation fan-out enabled)" }
     else { Write-Ok "Detection worker ready" }
+
+    if ($ProtocolIngest) {
+        Write-Step "Starting E4 labelled HTTP/CoAP/DNS ingestion and detectors"
+        $proto = Start-LiveProc -Name protocol_ingest -PythonArgs @(
+            '-m', 'src.live.protocol_ingest', '--db', $DB,
+            '--benign-windows', "$ProtocolBaselineWindows"
+        )
+        if (-not (Wait-LogLine $proto.Out '[protocol_ingest] complete' 'protocol_ingest' -Timeout 90)) {
+            Stop-LiveProcs; exit 1
+        }
+        $protoLine = Select-String -Path $proto.Out -Pattern '\[protocol_ingest\] complete' | Select-Object -Last 1
+        Write-Ok ($protoLine.Line -replace '^.*\] ', '')
+    }
 
     $attackInterval = $LiveAttackInterval
     if ($ConcurrentInjectors -gt 1 -and $attackInterval -lt 30) {
@@ -364,7 +384,9 @@ try {
         exit 1
     }
     $runMode = if (-not $Live) { "C3 closed-loop demo" }
+    elseif ($ConcurrentInjectors -gt 1 -and $ProtocolIngest) { "E2 concurrent simulated SOC + E4 protocols" }
     elseif ($ConcurrentInjectors -gt 1) { "E2 concurrent simulated SOC" }
+    elseif ($ProtocolIngest) { "E1 live simulated SOC + E4 protocols" }
     else { "E1 live simulated SOC" }
     Write-Ok "Dashboard live ($runMode) -- total_events=$($health.total_events)  open_incidents=$($health.open_incidents)"
     Write-Ok "Release token (X-Cerberus-Token): $Token"
@@ -381,6 +403,7 @@ try {
     Write-Host "    /api/isolations  -- isolation registry"                  -ForegroundColor Gray
     Write-Host "    /api/audit       -- policy audit log"                    -ForegroundColor Gray
     Write-Host "    /api/capture     -- E6 pcap-backed capture status"       -ForegroundColor Gray
+    Write-Host "    /api/protocols   -- E4 per-protocol event counts"        -ForegroundColor Gray
     Write-Host "    /api/stream      -- SSE live feed"                       -ForegroundColor Gray
     Write-Host ""
     if ($Live) {

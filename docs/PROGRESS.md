@@ -194,24 +194,40 @@ Capture is opt-in, so plain `.\demo.ps1` and `.\demo.ps1 -Live` are unchanged.
 |------|--------|----------|
 | Capture launcher | `.\demo.ps1 -Live -Capture` starts a bounded `dumpcap` window before the live stack and finalizes it after shutdown. Loopback is the default; non-loopback requires `CERBERUS_CAPTURE_LAN_ISOLATED=1`. | `demo.ps1`; `src/capture/capture.py` |
 | Lab-only scope | Filter covers MQTT `tcp/udp 1883` plus the dashboard port only. Captured endpoints are checked against `127.0.0.0/8` and `::1/128` by default; an outside endpoint or zero packets fails the gate. | `lab_capture_filter`, `summarise_pcap`; `tests/test_capture.py` |
-| Artifacts | UTC-named `.pcap` plus `.meta.json` and `.meta.md` with interface, scope assertion, filter, SHA-256, byte count, and packet summary. | `data/lab/captures/cerberus_lab_20261128T081854Z.pcap` and sibling sheets |
-| Real loopback capture | 1,963 packets: TCP 1,022 / MQTT 931 / HTTP 5 / HTTP-JSON 5; 0 outside endpoints, `lab_only=true`, SHA-256 matched the pcap. | `results/STRESS_BENCHMARK.json`, capture section |
-| Dashboard read-back | `GET /api/capture` and the dashboard capture card read the finalized pcap itself (`source=pcap`, `same_traffic=true`, 1,963 packets), not synthetic capture data. | `src/dashboard/app.py`, `src/dashboard/static/index.html`; capture section |
+| Artifacts | UTC-named `.pcap` plus `.meta.json` and `.meta.md` with interface, scope assertion, filter, SHA-256, byte count, and packet summary. | `data/lab/captures/cerberus_lab_20261128T134340Z.pcap` and sibling sheets |
+| Real loopback capture | 2,195 packets: TCP 1,137 / MQTT 1,048 / HTTP 5 / HTTP-JSON 5; 0 outside endpoints, `lab_only=true`, SHA-256 matched the pcap. | `results/STRESS_BENCHMARK.json`, capture section |
+| Dashboard read-back | `GET /api/capture` and the dashboard capture card read the finalized pcap itself (`source=pcap`, `same_traffic=true`, 2,195 packets), not synthetic capture data. | `src/dashboard/app.py`, `src/dashboard/static/index.html`; capture section |
 | Unit + integration tests | 9 capture tests including a real `dumpcap`/`tshark` loopback smoke over locally generated TCP traffic. | `tests/test_capture.py`; `9 passed in 12.92s` focused |
+
+## Checkpoint 3-Extended — E4 Multi-Protocol Ingestion — ✅ IMPLEMENTED
+
+Additive to E1, E2, E3, and E6: no MQTT row, MQTT detector, incident, or benchmark result was
+rewritten. `-ProtocolIngest` requires `-Live`; plain `.\demo.ps1` and `.\demo.ps1 -Live` are
+unchanged. All telemetry is generated in-process inside the lab.
+
+| Item | Result | Evidence |
+|------|--------|----------|
+| Storage boundary | New `protocol_events` table with `protocol TEXT NOT NULL` and a `label` column; `mqtt_events` only gained a documentary `protocol TEXT NOT NULL DEFAULT 'mqtt'`. `save_protocol_events()` batches writes to avoid per-row commit stalls at ~1000 generated events; `save_protocol_event()` remains for single rows. | `src/storage/db.py`; legacy-DB migration verified in tests |
+| Parsers + generator | Normalisers for HTTP, CoAP, and DNS records plus deterministic labelled scenarios: HTTP credential-stuffing/request-flood, CoAP message-replay/resource-enumeration, DNS exfiltration/NXDOMAIN-flood, each with benign traffic. | `src/ingest/protocols.py` |
+| Per-protocol detection | Separate window features, rules, and fingerprint baselines for each protocol. MQTT feature names, rules, thresholds, and fingerprint defaults are unchanged. | `src/detection/protocol_features.py`; `src/detection/rules_engine.py`; `src/detection/fingerprint.py` |
+| Lab benchmark | Leakage-free DB builder trains on benign windows only and hard-gates recall, FPR, rule activity, labelling, and zero MQTT writes. Rebuilding with the same `--db` path clears prior `.db/.db-wal/.db-shm` files, so repeated runs keep identical `window_start` values. | `src/evaluation/protocol_benchmark.py`; `tests/test_protocols_e4.py`; `12 passed in 5.02s` focused |
+| Live launcher + incidents | `.\demo.ps1 -Live -ProtocolIngest` starts `src.live.protocol_ingest`; E4 incidents go through `PolicyGate` with `medium` severity and log-only decisions, never isolation. `GET /api/protocols`, `/api/overview.protocols`, and `/api/health.protocol_events` expose additive counts; `total_events` still counts MQTT rows only. | `demo.ps1`; `src/live/protocol_ingest.py`; `src/dashboard/app.py` |
+| Launcher smoke | `.\demo.ps1 -Live -ProtocolIngest -StopAfterSeconds 20 -LiveBaselineSpan 20 -LiveAttackInterval 30 -LiveAttackCount 2 -LiveCooldown 5 -LiveWorkerInterval 1` → `complete events=234 incidents=6 protocols=http,coap,dns`. Smoke DB: `http/coap/dns = 78/78/78` events with `42/42/42` attack labels, `mqtt_events=25` all `protocol='mqtt'`, 6 `E4-*` incident refs, `PRAGMA integrity_check=ok`. | `data/lab/live_traffic_20261128_154656.db` |
 
 ### Acceptance stress benchmark — verified on this machine
 
-One harness runs five independently gated sections and writes `results/STRESS_BENCHMARK.md/.json`.
+One harness runs six independently gated sections and writes `results/STRESS_BENCHMARK.md/.json`.
 Command used for the accepted run (all gates PASS):
-`& .\.venv\Scripts\python.exe src/evaluation/stress_benchmark.py --sections adapter,ollama,dataset,live,capture --ollama-requests 20 --dataset-rows 200 --live-injectors 5 --live-seconds 90 --capture-seconds 150`
+`& .\.venv\Scripts\python.exe src/evaluation/stress_benchmark.py --sections adapter,ollama,dataset,protocol,live,capture --ollama-requests 20 --dataset-rows 200 --live-injectors 5 --live-seconds 90 --capture-seconds 150`
 
 | Section | Measured result | Evidence |
 |---------|-----------------|----------|
 | Adapter fault matrix | 7/7 fault scenarios handled, 0 uncaught exceptions, 11/11 bounded attempts, circuit opens/blocks/half-open probe recovers, 3/3 budget calls then fail-closed, 0 key leaks, 2 distinct A/B providers with stable assignment over 1000 keys | `results/STRESS_BENCHMARK.json`; `tests/test_stress_acceptance.py` |
-| Ollama local | 20/20 valid JSON, 4/4 normalized tool calls, 0 fallbacks, 1,500 tokens, p50 3.22 s / p95 10.84 s / max 44.64 s | same JSON; real calls to `127.0.0.1:11434/v1` |
-| CICIoT2023 sample | train 400 benign rows, test 61,400 rows (file-level split), hybrid F1 0.9793 / FPR 0.0600, rules F1 0.9789, 323.92 s | same JSON; this is a smaller repeat sample, not a replacement for the full `benchmark_ciciot_v1.md` |
-| Live E2 | 5 injectors, exit 0, 493 events / 23 incidents in 180.47 s, 20/20 attack correlations matched, 0 duplicate incident chains, 13 policy DENY rows, all 23 incidents `mode=fallback`, `PRAGMA integrity_check=ok`, 0 error markers, detection→incident p50 5.40 s / p95 14.12 s | live DB `data/lab/live_traffic_20261128_101554.db`; `demo.ps1 -Live -ConcurrentInjectors 5 -StopAfterSeconds 90` |
-| Capture E6 | exit 0, 1,963 packets, 0 outside endpoints, SHA-256 matched, metadata complete, dashboard read `source=pcap` with 1,963 packets (`same_traffic=true`) | pcap `data/lab/captures/cerberus_lab_20261128T081854Z.pcap`; same JSON |
+| Ollama local | 20/20 valid JSON, 4/4 normalized tool calls, 0 fallbacks, 1,500 tokens, p50 2.78 s / p95 9.70 s / max 45.44 s | same JSON; real calls to `127.0.0.1:11434/v1` |
+| CICIoT2023 sample | train 400 benign rows, test 61,400 rows (file-level split), hybrid F1 0.9793 / FPR 0.0600, rules F1 0.9789, 378.41 s | same JSON; this is a smaller repeat sample, not a replacement for the full `benchmark_ciciot_v1.md` |
+| Protocol E4 | HTTP/CoAP/DNS recall 1.0, FPR 0.0, F1 1.0 and 5 rule hits each; 480 events/protocol (336 attack + 144 benign), 0 MQTT rows; dashboard counts and labels match the DB | `results/STRESS_BENCHMARK.json`; `src/evaluation/protocol_benchmark.py` |
+| Live E2 | 5 injectors, exit 0, 494 events / 23 incidents in 165.29 s, 20/20 attack correlations matched, 0 duplicate incident chains, 13 policy DENY rows, all 23 incidents `mode=fallback`, `PRAGMA integrity_check=ok`, 0 error markers, detection→incident p50 2.29 s / p95 7.34 s | live DB `data/lab/live_traffic_20261128_154057.db`; `demo.ps1 -Live -ConcurrentInjectors 5 -StopAfterSeconds 90` |
+| Capture E6 | exit 0, 2,195 packets, 0 outside endpoints, SHA-256 matched, metadata complete, dashboard read `source=pcap` with 2,195 packets (`same_traffic=true`) | pcap `data/lab/captures/cerberus_lab_20261128T134340Z.pcap`; same JSON |
 
 **Bugs found by acceptance runs and fixed:**
 
@@ -225,10 +241,13 @@ Command used for the accepted run (all gates PASS):
 3. An un-drained supervised stop cut off the last correlated chains (18/20 in one run). `-StopAfterSeconds`
    now stops injectors first and allows one cooldown window for the worker to close the chains before
    shutdown. The accepted rerun was 20/20 with no DB errors.
+4. The first six-section run failed in the dataset section with `numpy._core._exceptions._ArrayMemoryError`
+   because the Ollama model was still resident after its section. `ollama_section()` now calls
+   `_unload_ollama_models()` with `keep_alive=0` before returning; the accepted rerun passed all six gates.
 
 Two pre-existing flaky tests were also made deterministic (clock boundary in the dashboard sparkline
 test, seeded RNG in the climate-dropout test). Final full suite after all fixes:
-`121 passed in 657.28s`.
+`133 passed in 384.70s`.
 
 Still not claimed: hosted-provider keyed calls, two-provider hosted A/B, any physical RF/CSI/SDR
 measurement, and any attack outside the isolated lab. The dashboard release token is redacted from

@@ -24,12 +24,39 @@ CREATE TABLE IF NOT EXISTS mqtt_events (
     payload_preview TEXT,
     direction       TEXT    NOT NULL,
     correlation_id  TEXT,
-    injector_id     TEXT
+    injector_id     TEXT,
+    protocol        TEXT NOT NULL DEFAULT 'mqtt'
 );
 
 CREATE INDEX IF NOT EXISTS idx_events_ts    ON mqtt_events (ts_utc);
 CREATE INDEX IF NOT EXISTS idx_events_topic ON mqtt_events (topic);
 CREATE INDEX IF NOT EXISTS idx_events_dev   ON mqtt_events (device_id);
+
+-- E4: HTTP/CoAP/DNS events stay in their own table so every existing MQTT
+-- query and evidence number remains byte-for-byte comparable.
+CREATE TABLE IF NOT EXISTS protocol_events (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    ts_utc          TEXT    NOT NULL,
+    protocol        TEXT    NOT NULL,
+    device_id       TEXT    NOT NULL,
+    device_type     TEXT    NOT NULL,
+    endpoint        TEXT    NOT NULL,
+    method          TEXT,
+    status          TEXT,
+    direction       TEXT    NOT NULL,
+    payload_size    INTEGER NOT NULL,
+    payload_preview TEXT,
+    correlation_id  TEXT,
+    injector_id     TEXT,
+    label           TEXT    NOT NULL DEFAULT 'unknown',
+    scenario        TEXT,
+    details_json    TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_proto_ev_ts    ON protocol_events (protocol, ts_utc);
+CREATE INDEX IF NOT EXISTS idx_proto_ev_dev   ON protocol_events (protocol, device_id);
+CREATE INDEX IF NOT EXISTS idx_proto_ev_corr  ON protocol_events (correlation_id);
+CREATE INDEX IF NOT EXISTS idx_proto_ev_label ON protocol_events (protocol, label);
 
 CREATE TABLE IF NOT EXISTS policy_audit (
     id           INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -123,8 +150,17 @@ def open_db(path):
     for column in ("correlation_id", "injector_id"):
         if column not in columns:
             conn.execute(f"ALTER TABLE mqtt_events ADD COLUMN {column} TEXT")
+    # E4 documents the protocol on every row without changing any existing
+    # MQTT query: legacy rows are backfilled with the implicit mqtt value.
+    if "protocol" not in columns:
+        conn.execute(
+            "ALTER TABLE mqtt_events ADD COLUMN protocol TEXT NOT NULL DEFAULT 'mqtt'"
+        )
     conn.execute(
         "CREATE INDEX IF NOT EXISTS idx_events_corr ON mqtt_events (correlation_id)"
+    )
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_events_proto ON mqtt_events (protocol)"
     )
     conn.commit()
     return conn
@@ -153,8 +189,68 @@ def save_event(conn, ev):
         conn.commit()
 
 
+_PROTOCOL_INSERT = (
+    "INSERT INTO protocol_events "
+    "(ts_utc, protocol, device_id, device_type, endpoint, method, status, "
+    "direction, payload_size, payload_preview, correlation_id, injector_id, "
+    "label, scenario, details_json) "
+    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+)
+
+
+def _protocol_values(ev):
+    protocol = str(ev.get("protocol") or "").lower()
+    if protocol not in {"http", "coap", "dns"}:
+        raise ValueError(f"unsupported E4 protocol: {protocol!r}")
+    return (
+        ev["ts_utc"],
+        protocol,
+        ev["device_id"],
+        ev.get("device_type", "unknown"),
+        ev.get("endpoint", ""),
+        ev.get("method"),
+        ev.get("status"),
+        ev.get("direction", "request"),
+        int(ev.get("payload_size", 0)),
+        ev.get("payload_preview"),
+        ev.get("correlation_id"),
+        ev.get("injector_id"),
+        ev.get("label", "unknown"),
+        ev.get("scenario"),
+        ev.get("details_json"),
+    )
+
+
+def save_protocol_event(conn, ev):
+    """Persist one E4 HTTP/CoAP/DNS event. MQTT writes still use `save_event`."""
+    values = _protocol_values(ev)
+    with _WRITE_LOCK:
+        conn.execute(_PROTOCOL_INSERT, values)
+        conn.commit()
+
+
+def save_protocol_events(conn, events):
+    """Persist a generated E4 batch in one transaction under the shared lock."""
+    rows = [_protocol_values(ev) for ev in events]
+    if not rows:
+        return 0
+    with _WRITE_LOCK:
+        conn.executemany(_PROTOCOL_INSERT, rows)
+        conn.commit()
+    return len(rows)
+
+
 def total_events(conn):
     return conn.execute("SELECT COUNT(*) FROM mqtt_events").fetchone()[0]
+
+
+def protocol_counts(conn):
+    return {
+        row["protocol"]: row["n"]
+        for row in conn.execute(
+            "SELECT protocol, COUNT(*) AS n FROM protocol_events GROUP BY protocol"
+        )
+    }
 
 
 def summarize(conn):

@@ -9,18 +9,24 @@ SCORE_CAP = 20.0
 
 
 class DeviceFingerprint:
-    def __init__(self, top_k=3, min_threshold=3.5, quantile=0.995, min_windows=5):
+    def __init__(
+        self, top_k=3, min_threshold=3.5, quantile=0.995, min_windows=5,
+        feature_names=None,
+    ):
         self.top_k = top_k
         self.min_threshold = min_threshold
         self.quantile = quantile
         self.min_windows = min_windows
+        # Default is the untouched MQTT/CICIoT feature set. E4 supplies its own
+        # per-protocol tuple; no existing baseline changes shape.
+        self.feature_names = tuple(feature_names or FEATURE_NAMES)
         self.baselines_ = {}
         self.global_ = None
         self.threshold_ = min_threshold
 
     @staticmethod
-    def _baseline(rows):
-        matrix = np.array([[r[name] for name in FEATURE_NAMES] for r in rows], dtype=float)
+    def _baseline(rows, feature_names=FEATURE_NAMES):
+        matrix = np.array([[r[name] for name in feature_names] for r in rows], dtype=float)
         median = np.median(matrix, axis=0)
         mad = np.median(np.abs(matrix - median), axis=0) * MAD_SCALE
         std = np.std(matrix, axis=0)
@@ -35,9 +41,9 @@ class DeviceFingerprint:
 
         for device_id, items in by_device.items():
             if len(items) >= self.min_windows:
-                self.baselines_[device_id] = self._baseline(items)
+                self.baselines_[device_id] = self._baseline(items, self.feature_names)
 
-        self.global_ = self._baseline(rows)
+        self.global_ = self._baseline(rows, self.feature_names)
         self.threshold_ = max(self.min_threshold, float(np.quantile(self.deviation(rows), self.quantile)))
         return self
 
@@ -45,7 +51,7 @@ class DeviceFingerprint:
         return self._score(rows)[0]
 
     def _score(self, rows):
-        matrix = np.array([[r[name] for name in FEATURE_NAMES] for r in rows], dtype=float)
+        matrix = np.array([[r[name] for name in self.feature_names] for r in rows], dtype=float)
         scores = np.zeros(len(rows), dtype=float)
         drivers = []
         for i, row in enumerate(rows):
@@ -54,7 +60,7 @@ class DeviceFingerprint:
             z = np.clip(z, 0.0, SCORE_CAP)
             top = np.argsort(z)[::-1][: self.top_k]
             scores[i] = float(np.mean(z[top]))
-            drivers.append([FEATURE_NAMES[j] for j in top if z[j] >= self.min_threshold])
+            drivers.append([self.feature_names[j] for j in top if z[j] >= self.min_threshold])
         return scores, drivers
 
     def predict(self, rows, threshold=None):

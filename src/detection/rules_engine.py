@@ -21,7 +21,40 @@ MQTT_RULES = (
     ("gap_jitter", "gap_cv", "high"),
 )
 
-RULE_SETS = {"ciciot": CICIOT_RULES, "mqtt": MQTT_RULES}
+HTTP_RULES = (
+    ("http_auth_failure", "http_auth_fail_share", "high"),
+    ("http_error_storm", "http_error_share", "high"),
+    ("http_uri_entropy", "http_uri_entropy", "high"),
+    ("http_body_bloat", "http_body_max", "high"),
+    ("http_endpoint_burst", "endpoint_count", "high"),
+    ("http_rate_spike", "rate_per_sec", "high"),
+)
+
+COAP_RULES = (
+    ("coap_duplicate_message_id", "coap_duplicate_share", "high"),
+    ("coap_nack_storm", "coap_nack_share", "high"),
+    ("coap_option_entropy", "coap_option_entropy", "high"),
+    ("coap_udp_rate_spike", "coap_udp_rate", "high"),
+    ("coap_resource_enumeration", "endpoint_count", "high"),
+    ("coap_gap_collapse", "gap_mean", "low"),
+)
+
+DNS_RULES = (
+    ("dns_label_entropy", "dns_label_entropy", "high"),
+    ("dns_txt_share", "dns_txt_share", "high"),
+    ("dns_nxdomain_rate", "dns_nxdomain_share", "high"),
+    ("dns_domain_churn", "dns_unique_domain_churn", "high"),
+    ("dns_rate_spike", "rate_per_sec", "high"),
+    ("dns_query_burst", "endpoint_count", "high"),
+)
+
+RULE_SETS = {
+    "ciciot": CICIOT_RULES,
+    "mqtt": MQTT_RULES,
+    "http": HTTP_RULES,
+    "coap": COAP_RULES,
+    "dns": DNS_RULES,
+}
 RULES = CICIOT_RULES
 
 

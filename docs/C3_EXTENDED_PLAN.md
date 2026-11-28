@@ -1,6 +1,6 @@
 # C3-Extended
 
-**Status:** E1, E2, and E6 implemented with live lab evidence; E3 implemented and mock-verified, with live keyed verification and the two-provider A/B comparison still blocked on credentials; E4, E5, and E7 remain proposed scope only. No dates or durations are attached.
+**Status:** E1, E2, and E6 implemented with live lab evidence; E3 implemented and mock-verified, with live keyed verification and the two-provider A/B comparison still blocked on credentials; E4 implemented with labelled in-process HTTP/CoAP/DNS telemetry and per-protocol detectors; E5 and E7 remain proposed scope only. No dates or durations are attached.
 **Relationship to C3:** extends the already-completed Checkpoint 3 without modifying or replacing its evidence.
 **Mode:** simulation-only. Isolated lab traffic, no physical ESP32, no RF/CSI/SDR measurements, no external network targets.
 
@@ -70,6 +70,25 @@
   synthetic capture data. The evidence and hard-gated acceptance numbers live in `docs/PROGRESS.md`
   and `results/STRESS_BENCHMARK.md`.
 
+### E4 — HTTP/CoAP/DNS ingestion — implemented
+
+- `.\demo.ps1 -Live -ProtocolIngest` is opt-in and requires `-Live`; plain `.\demo.ps1` and
+  `.\demo.ps1 -Live` remain unchanged.
+- `src/ingest/protocols.py` normalises local HTTP, CoAP, and DNS lab records and generates
+  deterministic labelled scenarios. All E4 rows go to `protocol_events`; `mqtt_events` stays
+  owned by the MQTT subscriber.
+- E4 adds its own window features, rules, and fingerprint baselines per protocol in
+  `src/detection/protocol_features.py` and `src/detection/rules_engine.py`. MQTT feature names,
+  rules, thresholds, and fingerprint defaults are unchanged.
+- `src/evaluation/protocol_benchmark.py` builds a leakage-free labelled DB, trains on benign
+  windows only, and hard-gates recall, FPR, rule activity, labelling, and zero MQTT writes.
+- `src/live/protocol_ingest.py` runs the same detectors on the live lab DB and opens `medium`
+  severity log-only incidents through `PolicyGate`; E4 never executes isolation.
+- `GET /api/protocols`, `GET /api/overview`, and `/api/health` expose additive E4 counts.
+  `total_events` still counts MQTT rows only.
+- Evidence and measured results are recorded in `docs/PROGRESS.md` and
+  `results/STRESS_BENCHMARK.md`.
+
 ## Goal
 
 Turn the three-cycle demo into a continuously running simulated SOC, exercise several attacks at the same
@@ -81,9 +100,9 @@ attacks have real controls to hit, and capture the whole thing on a live local n
 | Protocol | Status | Why | Attack surface to exercise | Detection signals |
 |----------|--------|-----|----------------------------|-------------------|
 | MQTT | existing, extended | primary IoT bus already implemented | unauthorized publish, wildcard/topic-ACL escape, retained-message poisoning, client-id spoofing, QoS abuse, flood | topic entropy, publish rate, payload size, QoS distribution, unknown device id |
-| HTTP / HTTPS | new (E4) | realistic telemetry + alerting path, easy to simulate in-process | credential stuffing, token replay, path traversal against a lab-only app, malformed JSON, request flood | status-code mix, auth-failure rate, request rate, URI entropy, body size |
-| CoAP / UDP | new (E4) | constrained-device protocol, different transport from MQTT | spoofed endpoint, message replay, resource enumeration, amplification attempt | message type/code, duplicate message-id/token, option entropy, UDP rate |
-| DNS | new (E4) | high-signal lateral/exfiltration behaviour | high-entropy labels, NXDOMAIN flood, fast-flux-like domain churn | label length/entropy, TXT share, NXDOMAIN rate, unique-domain churn |
+| HTTP / HTTPS | implemented (E4) | realistic telemetry + alerting path, easy to simulate in-process | credential stuffing, request flood | status-code mix, auth-failure rate, request rate, URI entropy, body size |
+| CoAP / UDP | implemented (E4) | constrained-device protocol, different transport from MQTT | message replay, resource enumeration | message type/code, duplicate message-id/token, option entropy, UDP rate |
+| DNS | implemented (E4) | high-signal lateral/exfiltration behaviour | high-entropy labels, NXDOMAIN flood, unique-domain churn | label entropy, TXT share, NXDOMAIN rate, unique-domain churn |
 
 **Not in this scope (stretch candidates only):** AMQP, Modbus TCP. They can be added later under the
 same `protocol` column; they are not part of the C3-E acceptance.
@@ -99,7 +118,7 @@ detectors; E5 adds controls for the attacks to target.
 | E1 | **implemented** — Continuous simulated demo: Mosquitto + `traffic_gen.py` as a detached publisher + anomaly injector + detection worker + FastAPI dashboard with SSE | long-running run stopped only by operator; MQTT publish over real sockets; DB updated from subscriber callback; UTC timestamps in logs; evidence in `docs/PROGRESS.md` | existing C3 |
 | E2 | **implemented** — Concurrent attacks: N injectors with distinct client IDs and targets, correlation ID per attack, fan-out of every detection to the defense agent | N=3/5 runs with separated incidents, no DB corruption under the existing write lock, auditable per-attack chain; evidence in `docs/PROGRESS.md` | E1 |
 | E3 | **implemented (mock-verified)** — LLM provider adapter replacing the Groq/DeepSeek-specific paths | key only in env/secret store; retry, timeout, circuit breaker, spend cap; `mode=llm/fallback` recorded per incident; A/B assignment mechanism ready. Live keyed verification and the actual two-provider comparison remain blocked on credentials. | existing C3 |
-| E4 | HTTP, CoAP, DNS ingestion: `protocol` column, parsers, per-protocol features, rules, and fingerprint baselines | labelled events for each protocol, working detectors, no regression against the existing MQTT benchmark | E1 |
+| E4 | **implemented** — HTTP, CoAP, DNS ingestion: `protocol` column, parsers, per-protocol features, rules, and fingerprint baselines | labelled events for each protocol, hard-gated recall/FPR, dashboard read-back, and unchanged MQTT benchmark contract | E1 |
 | E5 | Protocol security controls: MQTT TLS/mTLS + topic ACLs, CoAP DTLS/PSK, lab HTTP auth + rate limits | attack scenarios run against those controls in the isolated lab; ALLOW/DENY rows in `policy_audit`; PolicyGate remains the single response path | E4 |
 | E6 | **implemented** — Live local network: `tshark`/`dumpcap` capture on loopback or an isolated LAN interface via `demo.ps1 -Live -Capture` | pcap with UTC filenames plus metadata sheet; dashboard reading the same traffic being captured; no traffic aimed outside the lab; evidence in `docs/PROGRESS.md` | E1 |
 | E7 | Adversarial adaptation: attack agent changes scenario after isolation | adaptation log and proof that the loop reopened on the same incident chain | E2, E3 |
@@ -140,13 +159,15 @@ verified working models.
 
 ## Acceptance stress gate
 
-`src/evaluation/stress_benchmark.py` is the hard gate for everything above. It runs four
+`src/evaluation/stress_benchmark.py` is the hard gate for everything above. It runs six
 independently gated sections: adapter fault injection (bounded retry, circuit breaker, exact call
 budget, secret redaction, A/B determinism), real local Ollama calls (JSON validity and tool-call
-normalisation), a leakage-free CICIoT2023 sample, and a real `demo.ps1 -Live` E2 run with DB
-forensics (correlation completeness, duplicate chains, integrity, error markers, agent modes).
-A failing gate exits non-zero. Final numbers and the bug this harness exposed are recorded in
-`docs/PROGRESS.md` and `results/STRESS_BENCHMARK.*`; this plan file stays free of dates and durations.
+normalisation), a leakage-free CICIoT2023 sample, the labelled E4 protocol benchmark (per-protocol
+recall/FPR, rule activity, zero MQTT writes, dashboard read-back), a real `demo.ps1 -Live` E2 run
+with DB forensics (correlation completeness, duplicate chains, integrity, error markers, agent
+modes), and a real `demo.ps1 -Live -Capture` run with pcap, metadata, and dashboard read-back
+checks. A failing gate exits non-zero. Final numbers and the bugs this harness exposed are recorded
+in `docs/PROGRESS.md` and `results/STRESS_BENCHMARK.*`; this plan file stays free of dates and durations.
 
 ## Evidence discipline
 

@@ -20,7 +20,7 @@ from src.incidents import IncidentStore
 from src.policy import AuditLogger, PolicyGate
 from src.response import IsolationRegistry, release_device
 from src.simulator.devices import PROFILES
-from src.storage.db import get_db_path, open_db, total_events
+from src.storage.db import get_db_path, open_db, protocol_counts, total_events
 
 _STATIC_DIR = Path(__file__).parent / "static"
 
@@ -166,7 +166,18 @@ def _build_snapshot(conn, gate: PolicyGate) -> dict[str, Any]:
         "events": _recent_minute_buckets(conn, "mqtt_events"),
         "denies": _recent_minute_buckets(conn, "policy_audit", verdict="DENY"),
     }
-    return {"kpis": kpis, "devices": devices, "series": series}
+    protocol_labels = {
+        row["protocol"]: row["n"]
+        for row in conn.execute(
+            "SELECT protocol, COUNT(*) AS n FROM protocol_events "
+            "WHERE label='attack' GROUP BY protocol"
+        )
+    }
+    protocols = {
+        "counts": protocol_counts(conn),
+        "attack_labels": protocol_labels,
+    }
+    return {"kpis": kpis, "devices": devices, "series": series, "protocols": protocols}
 
 
 def create_app(db_path: str | Path | None = None) -> FastAPI:
@@ -205,12 +216,18 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
                 "deepseek": "live" if os.environ.get("DEEPSEEK_API_KEY") else "fallback",
             },
             "providers": providers,
+            "protocol_events": snap["protocols"]["counts"],
             **snap["kpis"],
         }
 
     @app.get("/api/overview")
     def overview() -> dict[str, Any]:
         return _build_snapshot(conn, gate)
+
+    @app.get("/api/protocols")
+    def protocols() -> dict[str, Any]:
+        """E4 ingestion read-back; MQTT KPI endpoints remain unchanged."""
+        return _build_snapshot(conn, gate)["protocols"]
 
     @app.get("/api/incidents")
     def list_incidents(

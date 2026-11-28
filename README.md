@@ -19,6 +19,8 @@ claimed.
 | C3-Extended E1 — Continuous simulated SOC | — | MQTT live stack + subscriber-owned DB + SSE dashboard | complete |
 | C3-Extended E2 — Concurrent attacks | — | N=3/5 injectors, per-attack correlation, fan-out | complete |
 | C3-Extended E3 — LLM provider adapter | — | OpenAI / Anthropic / Google / OpenRouter, retry + breaker + budget, fallback | complete (mock-verified; live keys pending) |
+| C3-Extended E6 — Lab packet capture | — | loopback pcap + metadata + dashboard read-back | complete |
+| C3-Extended E4 — Multi-protocol ingestion | — | labelled HTTP/CoAP/DNS events + per-protocol detectors | complete |
 | C4 — Simulated testbed + lab dataset | 7-13 Dec | simulation-only scope; no physical hardware | not started |
 | C5 — Closed loop on simulated testbed | 14-20 Dec | continuous demo + CIs | not started |
 | C6 — Multi-protocol resilience (stretch) + final | 21-27 Dec | report only; no RF/SDR claims | not started |
@@ -31,10 +33,11 @@ cerberus-core/
 ├── src/
 │   ├── simulator/  simulated IoT traffic generation
 │   ├── storage/    SQLite persistence layer
-│   ├── detection/  rules + ML + fingerprinting + hybrid
+│   ├── detection/  rules + ML + fingerprinting + hybrid + E4 protocol features
+│   ├── ingest/     E4 HTTP/CoAP/DNS lab parsers + deterministic generators
 │   ├── agents/     provider adapter + defense/attack agents + fallback
 │   ├── policy/     single authorization gate (no bypass paths)
-│   ├── live/       E1/E2 continuous MQTT stack (subscriber, publisher, injector, worker)
+│   ├── live/       E1/E2 MQTT stack + E4 protocol ingest (subscriber, publisher, injector, worker)
 │   ├── response/   automated, policy-bounded isolation
 │   ├── incidents/  incident schema + timeline
 │   ├── dashboard/  SOC-style presentation layer
@@ -62,6 +65,7 @@ pip install -r requirements.txt
 .\demo.ps1 -Live -ConcurrentInjectors 3 # E2: three concurrent attacks
 .\demo.ps1 -Live -ConcurrentInjectors 5 # E2: five concurrent attacks
 .\demo.ps1 -Live -Capture             # E6: lab-only pcap + dashboard read-back
+.\demo.ps1 -Live -ProtocolIngest      # E4: labelled HTTP/CoAP/DNS telemetry + detectors
 ```
 
 `demo.ps1` is the only demo launcher. In `-Live` mode it checks the broker at
@@ -101,6 +105,26 @@ with the interface, scope assertion, filter, SHA-256, and packet summary.
 `GET /api/capture` and the dashboard capture card read statistics from that same
 finalized pcap. Endpoints outside the lab allowlist (`127.0.0.0/8`, `::1/128` by
 default, override with `CERBERUS_CAPTURE_LAB_NETS`) fail the capture gate.
+
+### E4 protocol ingestion (opt-in)
+
+`-ProtocolIngest` requires `-Live`; plain `.\demo.ps1` and `.\demo.ps1 -Live` keep their
+existing behaviour. It writes deterministic, labelled local telemetry to a separate
+`protocol_events` table: HTTP benign/credential-stuffing/request-flood, CoAP
+benign/message-replay/resource-enumeration, and DNS benign/exfiltration/NXDOMAIN-flood.
+`mqtt_events` is still written only by the MQTT subscriber.
+
+Each protocol has its own feature set, rules, and fingerprint baseline. E4 incidents are
+`medium` severity, log-only decisions through `PolicyGate`; E4 never isolates a device.
+`GET /api/protocols` returns per-protocol counts and attack labels,
+`GET /api/overview` adds the same object under `protocols`, and `/api/health` adds
+`protocol_events`. The existing `total_events` KPI still counts MQTT rows only.
+
+Reproduce the leakage-free protocol benchmark with
+`& .\.venv\Scripts\python.exe -m src.evaluation.protocol_benchmark --db <path> --out <report>`.
+It trains only on benign windows and hard-gates per-protocol recall, FPR, rule activity,
+labelling, and zero MQTT writes. The same checks are included as the `protocol` section of
+`src/evaluation/stress_benchmark.py`.
 
 ## LLM provider configuration (E3)
 

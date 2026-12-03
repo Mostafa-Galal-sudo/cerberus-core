@@ -1,0 +1,324 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<title>CICIoT2023 — ما هي، لماذا نستخدمها، وكيف تُنظَّف</title>
+<style>
+  @page { size: A4; margin: 16mm 14mm; }
+  body { font-family: "Segoe UI", Tahoma, Arial, sans-serif; font-size: 10.5pt; line-height: 1.75; color: #1a1a2e; margin: 0; }
+  h1 { font-size: 17.5pt; color: #0f3460; border-bottom: 3px solid #e94560; padding-bottom: 6px; margin-top: 26px; }
+  h2 { font-size: 13.2pt; color: #16213e; border-inline-start: 5px solid #e94560; padding-inline-start: 9px; margin-top: 20px; }
+  h3 { font-size: 11.3pt; color: #0f3460; margin-top: 14px; margin-bottom: 4px; }
+  table { border-collapse: collapse; width: 100%; margin: 8px 0; font-size: 9.2pt; }
+  th { background: #16213e; color: #fff; padding: 5px 7px; text-align: right; }
+  td { border: 1px solid #cfd8e3; padding: 4px 7px; vertical-align: top; }
+  tr:nth-child(even) td { background: #f4f7fb; }
+  .cover { text-align: center; padding-top: 42px; }
+  .cover h1 { border: none; font-size: 25pt; line-height: 1.35; }
+  .cover .sub { font-size: 12pt; color: #555; margin-top: 6px; }
+  .badge { display: inline-block; background: #0f3460; color: #fff; padding: 3px 12px; border-radius: 13px; font-size: 9pt; margin: 3px; }
+  .tip { background: #eaf2fb; border-inline-start: 4px solid #0f3460; padding: 7px 11px; margin: 9px 0; font-size: 10pt; }
+  .warn { background: #fff6e5; border-inline-start: 4px solid #f0a500; padding: 7px 11px; margin: 9px 0; font-size: 10pt; }
+  .bad { background: #fdecec; border-inline-start: 4px solid #c62828; padding: 7px 11px; margin: 9px 0; font-size: 10pt; }
+  .good { background: #eef7ee; border-inline-start: 4px solid #1a7f37; padding: 7px 11px; margin: 9px 0; font-size: 10pt; }
+  .quote { background: #f7f9fc; border: 1px solid #d8e2ef; border-radius: 6px; padding: 8px 12px; margin: 9px 0; font-size: 9.5pt; direction: ltr; text-align: left; font-style: italic; color: #33415c; }
+  ul, ol { padding-inline-start: 19px; }
+  li { margin-bottom: 3px; }
+  code { background: #eef1f6; padding: 1px 4px; border-radius: 3px; font-family: Consolas, monospace; font-size: 8.9pt; direction: ltr; unicode-bidi: embed; }
+  .num { background: #f7f9fc; border: 1px solid #c9d6e8; border-radius: 6px; padding: 9px 12px; margin: 9px 0; direction: ltr; font-family: Consolas, monospace; font-size: 8.8pt; text-align: left; white-space: pre-wrap; }
+  .footer { margin-top: 30px; padding-top: 8px; border-top: 1px solid #999; font-size: 8.6pt; color: #666; text-align: center; }
+  .mini { font-size: 9.2pt; color: #555; }
+  .part { background: #16213e; color: #fff; padding: 5px 12px; border-radius: 5px; font-size: 10.8pt; margin-top: 24px; }
+  .tag { display: inline-block; padding: 1px 8px; border-radius: 9px; font-size: 8.4pt; color: #fff; }
+  .t1 { background: #c62828; } .t2 { background: #e07b00; } .t3 { background: #5a6b85; } .t4 { background: #1a7f37; } .t5 { background: #777; }
+  .small { font-size: 8.8pt; }
+</style>
+</head>
+<body>
+
+<div class="cover">
+  <h1>مجموعة بيانات CICIoT2023<br>ما هي، ولماذا، وكيف تُنظَّف</h1>
+  <div class="sub">دليل عملي لبناء خط بيانات موثوق لمشروع CERBERUS<br>من الملف الخام إلى بطاقة بيانات (Data Card) قابلة للتدقيق</div>
+  <div style="margin-top:14px;">
+    <span class="badge">CICIoT2023</span>
+    <span class="badge">تنظيف وتحقق من المخطط</span>
+    <span class="badge">منع التسريب (Leakage)</span>
+    <span class="badge">3 ديسمبر 2026</span>
+  </div>
+</div>
+
+<h1>0. الخلاصة التنفيذية</h1>
+<p>هذا المستند يجيب عن أربعة أسئلة بالترتيب: <b>ما هي</b> مجموعة CICIoT2023، <b>لماذا</b> يعتمد عليها CERBERUS، <b>ماذا تعطي وماذا لا تعطي</b>، و<b>كيف تُنظَّف</b> قبل التدريب. ثم يعرض ثلاثة أخطاء فعلية اكتُشفت في كود المشروع أثناء التحقق، وما تم إصلاحه منها.</p>
+<ol>
+  <li><b>هي المعيار الفعلي في المجال:</b> ٣٣ هجومًا في ٧ عائلات، على ١٠٥ جهاز IoT حقيقي، وشبكة من جهاز إلى جهاز — أي أنها تطابق نموذج التهديد في CERBERUS بالحرف.</li>
+  <li><b>ميزاتها كلها من الترويسات (Headers) لا من المحتوى:</b> لذلك تظل صالحة حين يكون مرور MQTT مشفَّرًا بـ TLS على الـ gateway — وهذا شرط عملي في مشروعك.</li>
+  <li><b>لكنها لا تحتوي MQTT إطلاقًا، ولا مُعرّف جهاز، ولا ترتيبًا زمنيًا:</b> ثلاث فجوات يجب ذكرها صراحةً في الورقة، لا تجاهلها.</li>
+  <li><b>٩٧.٦٪ من صفوفها هجوم:</b> أي رقم «دقة» (Accuracy) عليها بلا معنى؛ المقاييس الصحيحة هي PR-AUC والاستدعاء عند معدل إنذار كاذب ١٪.</li>
+  <li><b>التنظيف ليس خطوة تجميلية:</b> بدون إزالة التكرارات قبل التقسيم، تُصبح مجموعة الاختبار نسخًا من مجموعة التدريب، وترتفع النتائج بأرقام مضلّلة.</li>
+</ol>
+<div class="good">
+<b>ما أُنجز في هذه الجلسة:</b> وحدة تنظيف جديدة <code>detection/clean.py</code> وسكربت بناء <code>scripts/build_dataset.py</code> يُخرج جدولًا نظيفًا + بطاقة بيانات تُحصي كل صف وعمود وتسمية أُسقطت، مع ٢٢ اختبارًا جديدًا (المجموع ١٤٦ اختبارًا تمر جميعها، و<code>ruff</code> نظيف). لم يُحذف أو يُعدَّل أي سلوك قائم في <code>detection/data.py</code>.
+</div>
+
+<h1>1. ما هي CICIoT2023</h1>
+<h2>1.1 بطاقة تعريف</h2>
+<table>
+  <tr><th style="width:24%">البند</th><th>القيمة</th><th style="width:22%">ملاحظة</th></tr>
+  <tr><td><b>المصدر</b></td><td>Canadian Institute for Cybersecurity — جامعة نيو برونزويك (UNB)</td><td>ورقة Sensors 2023 (Neto وآخرون)</td></tr>
+  <tr><td><b>بيئة الالتقاط</b></td><td>مختبر IoT حقيقي: ١٠٥ جهازًا (كاميرات، مقابس ذكية، ثرموستات، أجهزة استشعار…)</td><td>أجهزة فعلية لا محاكاة</td></tr>
+  <tr><td><b>اتجاه الهجوم</b></td><td>جهاز IoT ← جهاز IoT</td><td>ليس كمبيوتر ← سيرفر</td></tr>
+  <tr><td><b>عدد الصفوف</b></td><td>≈ ٤٦.٧ مليون تدفق (flow)</td><td>≈ ١٣ جيجابايت غير مضغوطة</td></tr>
+  <tr><td><b>التسميات</b></td><td>٣٣ هجومًا في ٧ عائلات + <code>BenignTraffic</code></td><td>ثلاثة مستويات في عمود واحد</td></tr>
+  <tr><td><b>الميزات</b></td><td>ميزات إحصائية على مستوى التدفق، بلا محتوى الحزمة</td><td>الورقة تعلن ٤٦؛ والمخطط في كودنا فيه ٤٨ اسمًا (بند 3.2)</td></tr>
+  <tr><td><b>التوازن</b></td><td>≈ ٢.٤٪ سليم مقابل ≈ ٩٧.٦٪ هجوم</td><td>≈ ١.١ مليون تدفق سليم فقط</td></tr>
+</table>
+
+<h2>1.2 بنية التسليم</h2>
+<table>
+  <tr><th style="width:18%">المجلد</th><th>المحتوى</th><th style="width:34%">الفائدة لك</th></tr>
+  <tr><td><code>PCAP</code></td><td>التقاط خام لكل سيناريو</td><td>لإعادة استخراج الميزات بنفسك ومقارنة النتائج</td></tr>
+  <tr><td><code>CSV</code></td><td>الميزات المستخرجة، ملفات مقسّمة (part-*) ثم مدموجة</td><td>مدخل التدريب المباشر</td></tr>
+  <tr><td><code>Example</code></td><td>دفتر Jupyter يوضح التحميل والتدريب الأساسي</td><td>نقطة بداية سريعة</td></tr>
+  <tr><td><code>Supplementary</code></td><td>الكود: DPKT للاستخراج، TCPDump للتقسيم، Mergecap للدمج، PySpark للمعالجة</td><td><b>الأهم للتوثيق:</b> يحدد كيف حُسبت كل ميزة</td></tr>
+</table>
+<div class="warn">
+<b>ملاحظة تحقّقتُ منها اليوم:</b> خادم مجموعات البيانات في UNB كان مُعلنًا عليه «متوقف للصيانة» عند زيارة صفحة <code>CSV/</code>. عمليًا يعني هذا أن المسار الأسرع اليوم هو نسخة HuggingFace الجاهزة — وهي <b>ليست نفس الملف الرسمي</b> (بند 4.2). لذلك يجب أن تسجّل في بطاقة البيانات أيّ نسخة استخدمت، وإلا صارت نتائجك غير قابلة للتكرار.
+</div>
+
+<h2>1.3 العائلات السبع والـ٣٣ هجومًا</h2>
+<table>
+  <tr><th style="width:16%">العائلة</th><th style="width:8%">العدد</th><th>الأنواع</th><th style="width:18%">دلالة الاستجابة</th></tr>
+  <tr><td><b>DDoS</b></td><td>١٢</td><td><span class="small">ICMP_Flood · UDP_Flood · TCP_Flood · PSHACK_Flood · SYN_Flood · RSTFINFlood · SynonymousIP_Flood · ICMP_Fragmentation · UDP_Fragmentation · ACK_Fragmentation · HTTP_Flood · SlowLoris</span></td><td>حجب المصدر + تقييد المعدل</td></tr>
+  <tr><td><b>DoS</b></td><td>٤</td><td><span class="small">UDP_Flood · TCP_Flood · SYN_Flood · HTTP_Flood</span></td><td>تقييد المعدل</td></tr>
+  <tr><td><b>Mirai</b></td><td>٣</td><td><span class="small">greeth_flood · greip_flood · udpplain</span></td><td>عزل الجهاز المصاب فورًا (بوتنت)</td></tr>
+  <tr><td><b>Recon</b></td><td>٥</td><td><span class="small">PingSweep · OSScan · PortScan · VulnerabilityScan · HostDiscovery</span></td><td>مراقبة مشددة، لا حجب تلقائي</td></tr>
+  <tr><td><b>Spoofing</b></td><td>٢</td><td><span class="small">MITM-ArpSpoofing · DNS_Spoofing</span></td><td>تحذير + فحص ARP/DNS</td></tr>
+  <tr><td><b>Web-based</b></td><td>٦</td><td><span class="small">BrowserHijacking · CommandInjection · SqlInjection · XSS · Backdoor_Malware · Uploading_Attack</span></td><td>عزل الجهاز المستهدف</td></tr>
+  <tr><td><b>BruteForce</b></td><td>١</td><td><span class="small">DictionaryBruteForce</span></td><td>حجب مؤقت + تنبيه</td></tr>
+</table>
+<div class="tip">
+<b>لاحظ العمود الأخير.</b> تعدد العائلات ليس تفصيلًا أكاديميًا: هو ما يبرّر أن وكيل الدفاع (Defense Agent) يحتاج <b>سياسة مختلفة لكل عائلة</b>. عزل جهاز بسبب PortScan قرار خاطئ؛ وتجاهل Mirai قرار أسوأ. هذا هو الربط المباشر بين التسميات في البيانات وبين قواعد الاستجابة في <code>agents/</code>.
+</div>
+
+<h1>2. الميزات: ماذا يقيس الـ flow فعليًا</h1>
+<p>كل صف = <b>تدفق</b> (5-tuple: مصدر، وجهة، منفذين، بروتوكول) وليس حزمة واحدة. الميزات الـ٤٨ في مخططنا تُقسم إلى ست عائلات:</p>
+<table>
+  <tr><th style="width:20%">العائلة</th><th>الأمثلة</th><th style="width:36%">ماذا تكشف</th></tr>
+  <tr><td><b>الزمن والتوقيت</b></td><td><code>flow_duration</code>, <code>Duration</code>, <code>IAT</code>, <code>Rate</code>, <code>Srate</code>, <code>Drate</code></td><td>الفيض (flood) = معدل مرتفع ومدة قصيرة؛ SlowLoris = عكس ذلك تمامًا</td></tr>
+  <tr><td><b>أعلام TCP</b></td><td><code>fin/syn/rst/psh/ack/ece/cwr/urg_flag_number</code></td><td>SYN بلا ACK = مسح أو SYN-flood؛ RST متكرر = مسح منافذ</td></tr>
+  <tr><td><b>عدّادات الأعلام</b></td><td><code>ack_count</code>, <code>syn_count</code>, <code>fin_count</code>, <code>rst_count</code>, <code>urg_count</code></td><td>نفس الدلالة لكن على مدى التدفق كاملًا</td></tr>
+  <tr><td><b>مؤشرات البروتوكول</b></td><td><code>HTTP</code>, <code>HTTPS</code>, <code>DNS</code>, <code>SSH</code>, <code>Telnet</code>, <code>IRC</code>, <code>SMTP</code>, <code>TCP</code>, <code>UDP</code>, <code>ARP</code>, <code>ICMP</code>, <code>DHCP</code>, <code>IPv</code>, <code>LLC</code></td><td>أعمدة ثنائية/نسبية: هل التدفق يحمل هذا البروتوكول؟</td></tr>
+  <tr><td><b>إحصاءات الحجم</b></td><td><code>Tot_sum</code>, <code>Tot_size</code>, <code>Min</code>, <code>Max</code>, <code>AVG</code>, <code>Std</code>, <code>Variance</code>, <code>Number</code>, <code>Header_Length</code></td><td>حجم غير طبيعي = محاولة حقن أو رفع ملف</td></tr>
+  <tr><td><b>هندسية</b></td><td><code>Magnitue</code>, <code>Radius</code>, <code>Covariance</code></td><td>خصائص متجه الحجوم — تميّز أنماط الفيض المركّبة</td></tr>
+</table>
+
+<h3>2.1 ملاحظتان مهمتان على هذه القائمة</h3>
+<div class="warn">
+<b>أ) العمود <code>Weight</code> ليس ميزة شبكة.</b> هو وزن أخذ عينات أنتجته PySpark أثناء بناء الملف المجمّع، ومع ذلك هو مدرَج في <code>FEATURE_COLUMNS</code> عندنا كأنه خاصية تدفق. في التشغيل التوضيحي ظهر فورًا في تقرير «الأعمدة الثابتة». وجوده لا يضر كاشف Isolation Forest كثيرًا (عمود ثابت لا يُنتج انقسامات)، لكنه يضيف بُعدًا صفريًا في تفسيرات SHAP ويُشوّش قراءة المخطط. <b>التوصية: إخراجه من المخطط</b> — وهو تغيير يمسّ <code>schema.py</code> وعدد أبعاد النموذج، فلم أنفّذه من تلقاء نفسي.
+</div>
+<div class="bad">
+<b>ب) الميزات لا تعرف «من» ولا «متى».</b> لا يوجد في الصف أي مُعرّف جهاز، ولا طابع زمني. النتيجة المباشرة: <b>طبقة البصمة السلوكية (fingerprinting) في CERBERUS لا يمكن تدريبها على هذه البيانات إطلاقًا</b> — مصدرها الوحيد هو الـ gateway الحقيقي. أي ادعاء غير ذلك في الورقة سيكون غير صحيح.
+</div>
+
+<h1>3. لماذا يعتمد CERBERUS على CICIoT2023</h1>
+<h2>3.1 خمسة أسباب قابلة للدفاع</h2>
+<table>
+  <tr><th style="width:6%">#</th><th style="width:26%">السبب</th><th>التفصيل</th></tr>
+  <tr><td>١</td><td><b>المعيار الفعلي</b></td><td>مسح ٢٠٢٦ الذي راجعناه (١٥٣ دراسة) يضعها كمرجع افتراضي. أي رقم تنشره عليها يمكن مقارنته؛ أي رقم على بيانات خاصة لا يمكن.</td></tr>
+  <tr><td>٢</td><td><b>تطابق نموذج التهديد</b></td><td>جهاز IoT مخترق يهاجم جهازًا آخر — وهو بالضبط سيناريو شبكة مستشفى/مبنى ذكي الذي يخدمه CERBERUS.</td></tr>
+  <tr><td>٣</td><td><b>ميزات بلا محتوى</b></td><td>كل الميزات من الترويسات. وحين يكون MQTT مشفَّرًا بـ TLS، الـ gateway يرى الترويسات فقط — أي أن «قدرة الالتقاط» عندك تطابق ما تتوقعه البيانات.</td></tr>
+  <tr><td>٤</td><td><b>ثلاثة مستويات تسمية</b></td><td>ثنائي + ٧ عائلات + ٣٣ نوعًا: يتيح الكشف الثنائي، وتحليل الأخطاء الدقيق، واختيار الاستجابة حسب العائلة.</td></tr>
+  <tr><td>٥</td><td><b>حجم كافٍ للتدريب غير المُوجَّه</b></td><td>≈ ١.١ مليون تدفق سليم لتدريب Isolation Forest على «الطبيعي» فقط — وهو الشرط الذي يقوم عليه تصميمك.</td></tr>
+</table>
+
+<h2>3.2 أين تُستخدم داخل المشروع بالضبط</h2>
+<table>
+  <tr><th style="width:26%">الموديول</th><th>الاستخدام</th><th style="width:26%">الحالة اليوم</th></tr>
+  <tr><td><code>detection/ml_detector.py</code></td><td>تدريب IF وAutoencoder على سليم حقيقي بدل المحاكي</td><td>مُجهَّز، ينتظر البيانات</td></tr>
+  <tr><td><code>detection/rules.py</code></td><td>معايرة العتبات السبع (flood_rate, syn_no_ack, reset_storm…)</td><td><b>مضبوطة على المحاكي فقط</b> — مذكور صراحة في <code>PLAN.md</code></td></tr>
+  <tr><td><code>detection/explain.py</code></td><td>SHAP/LIME على تدفقات حقيقية بدل مُصنَّعة</td><td>سيُظهر أي الميزات تهيمن فعلًا (نتوقع <code>Srate</code>)</td></tr>
+  <tr><td><code>detection/engine.py</code></td><td>اختبار الدمج الموزون 0.5 / 0.35 / 0.15 على توزيع انحراف حقيقي</td><td>—</td></tr>
+  <tr><td>الورقة</td><td>قسم النتائج + المقارنة + ادعاء العمل على بيانات عامة</td><td>—</td></tr>
+</table>
+
+<h2>3.3 لماذا لا بدائل أخرى</h2>
+<table>
+  <tr><th style="width:24%">البديل</th><th>سبب الرفض</th></tr>
+  <tr><td>CICIDS2017</td><td>شبكة IT عامة (HTTP/FTP/SSH)، لا أجهزة IoT، ولا عائلة Mirai ولا MQTT</td></tr>
+  <tr><td>N-BaIoT</td><td>٩ أجهزة، ميزات إحصائية مجمّعة، تسمية ثنائية فقط، وتصميمها موجّه لكشف بوتنت محدد</td></tr>
+  <tr><td>Bot-IoT</td><td>بنية تحتية سحابية/محاكاة، لا «جهاز ← جهاز»، وتسمياتها لا تغطي الويب أو الاستطلاع</td></tr>
+  <tr><td>ToN-IoT</td><td>بيانات تشغيل (OS/telemetry) أكثر من كونها تدفقات شبكة IoT نقية</td></tr>
+  <tr><td>بيانات خاصة بك</td><td>الأفضل للصدق العلمي، لكنها لا تُنجَز الآن (تعتمد على العتاد، والمرحلة ١ برمجية بالكامل)</td></tr>
+</table>
+
+<h1>4. ماذا تعطي وماذا لا تعطي</h1>
+<h2>4.1 ما تضيفه فعلًا</h2>
+<table>
+  <tr><th style="width:30%">القيمة</th><th>الأثر الملموس</th></tr>
+  <tr><td>تدريب على «طبيعي» حقيقي</td><td>IF مدرَّب على ١.١ مليون تدفق سليم بدل بضع مئات مُصنَّعة — انخفاض الإنذارات الكاذبة</td></tr>
+  <tr><td>معايرة عتبات القواعد</td><td>بدل أرقام حدسية (<code>Rate &gt; 10_000</code>)، تُشتق من كمّيات سليمة</td></tr>
+  <tr><td>تفسيرات قابلة للنشر</td><td>SHAP على أنماط هجوم حقيقية، لا على توزيعات اخترعناها</td></tr>
+  <tr><td>مصفوفة ارتباك ذات معنى</td><td>التمييز بين DDoS وDoS (وهما متشابهان جدًا في الميزات) يصبح تحديًا حقيقيًا</td></tr>
+  <tr><td>مصداقية الورقة</td><td>«اختُبر على معيار عام معروف» مقابل «اختُبر على مُحاكينا»</td></tr>
+</table>
+
+<h2>4.2 ما لا تعطيه — ويجب أن يُكتب صراحةً</h2>
+<table>
+  <tr><th style="width:22%">الحد</th><th>الأثر على المشروع</th><th style="width:22%">ما تكتبه في الورقة</th></tr>
+  <tr><td><b>لا MQTT إطلاقًا</b></td><td>لا MQTT-flood ولا حقن رسائل ولا انتحال. الطبقة التطبيقية — نصف المشروع — <b>غير متحقَّقة</b> من هذه البيانات</td><td>«تحقق طبقة MQTT عبر محاكي مستقل؛ CICIoT2023 يغطي طبقة الشبكة/النقل فقط»</td></tr>
+  <tr><td><b>لا مُعرّف جهاز</b></td><td>البصمة السلوكية لكل جهاز لا يمكن تدريبها أو تقييمها</td><td>«البصمة تُبنى من تدفق الـ gateway الحي، وتُقيَّم ميدانيًا»</td></tr>
+  <tr><td><b>لا ترتيب زمني</b></td><td>الصفوف مرتبة حسب نوع الهجوم لا وقت الالتقاط → لا تقسيم زمني، وأي ادعاء «تعميم» مضلّل</td><td>«تقسيم عشوائي طبقي، مع الاعتراف بأنه لا يقيس الانزياح الزمني»</td></tr>
+  <tr><td><b>٩٧.٦٪ هجوم</b></td><td>دقة ٩٧.٦٪ يحققها مصنّف يقول «هجوم» دائمًا بلا أي ذكاء</td><td>«نُبلّغ PR-AUC والاستدعاء عند FPR=1٪، ولا نُبلّغ الدقة»</td></tr>
+  <tr><td><b>نسختان مختلفتان</b></td><td>الرسمي (≈٤٦.٧M صفًا، ميزات كاملة) مقابل مرآة HF (≈١.٣M صفًا، ٣٩ ميزة، وحدات مختلفة)</td><td>«نستخدم الإصدار X، ببصمة أعمدة Y، وسبب اختياره»</td></tr>
+</table>
+
+<h2>4.3 المقاييس الصحيحة</h2>
+<table>
+  <tr><th style="width:26%">المقياس</th><th>لماذا هو المناسب</th></tr>
+  <tr><td>PR-AUC (Average Precision)</td><td>يعمل مع الاختلال الشديد، ويعاقب الإنذارات الكاذبة فعليًا</td></tr>
+  <tr><td>Recall @ FPR = 1٪</td><td>السؤال التشغيلي الحقيقي: «كم هجومًا أمسك، وأنا أتحمّل إنذارًا كاذبًا واحدًا من كل ١٠٠ سليم؟»</td></tr>
+  <tr><td>Macro-F1 على ٧ عائلات</td><td>يمنع DDoS (الأكبر) من إخفاء ضعفك في BruteForce وSpoofing</td></tr>
+  <tr><td>مصفوفة ارتباك DDoS × DoS</td><td>أكثر خلط متوقع، ويجب أن يُعرض صريحًا</td></tr>
+  <tr><td>زمن الاستدلال لكل تدفق</td><td>مطلب «الكشف اللحظي» على gateway محدود الموارد</td></tr>
+  <tr><td>ثبات التفسير (Explanation Stability)</td><td>يعيد استخدام قياس عدم استقرار LIME الذي نفّذناه سابقًا (تقاطع أعلى ٣ ميزات بين بذرتين)</td></tr>
+</table>
+
+<h1>5. التنظيف في تسع خطوات</h1>
+<table>
+  <tr><th style="width:5%">#</th><th style="width:24%">الخطوة</th><th>لماذا</th><th style="width:26%">الخطر إذا تُجوهلت</th></tr>
+  <tr><td>٠</td><td>حدّد المصدر وسجّله</td><td>الرسمي والمرآة ليسا نفس الشيء</td><td>نتائج غير قابلة للتكرار</td></tr>
+  <tr><td>١</td><td>تحقّق من المخطط واطبع بصمته</td><td>الأسماء تختلف بين الإصدارات</td><td>ميزات تختفي بصمت</td></tr>
+  <tr><td>٢</td><td>حل تعارض أسماء التسمية</td><td><code>Label</code> نصي مقابل <code>label</code> ثنائي</td><td>انهيار عند التحميل</td></tr>
+  <tr><td>٣</td><td>تحويل رقمي + معالجة inf + عدّ NaN</td><td>الملف الرسمي يُنتج inf</td><td>تغيّر توزيع الفئات دون علمك</td></tr>
+  <tr><td>٤</td><td>حذف التكرارات <b>قبل</b> أي تقسيم</td><td>تكرارات كثيرة بين الملفات المدموجة</td><td><b>تسريب:</b> اختبار = نسخ من التدريب</td></tr>
+  <tr><td>٥</td><td>لا تقصّ القيم الشاذة</td><td>الشذوذ هو الإشارة نفسها</td><td>تحذف الهجمات وتُبقي الضجيج</td></tr>
+  <tr><td>٦</td><td>أبلغ عن الأعمدة الثابتة/شبه المكرّرة</td><td><code>Weight</code> و<code>device_id</code> ليستا ميزتين</td><td>تفسير مشوّش وتقسيم انتباه SHAP</td></tr>
+  <tr><td>٧</td><td>ترتيب قواعد التسمية (DDoS قبل DoS)</td><td><code>"DDoS"</code> تحتوي <code>"DoS"</code></td><td>DDoS تُصنَّف DoS</td></tr>
+  <tr><td>٨</td><td>تقسيم طبقي + سقف لكل نوع خام</td><td>٩٧.٦٪ تسحق الباقي</td><td>نموذج يقول «هجوم» دائمًا</td></tr>
+  <tr><td>٩</td><td>بطاقة بيانات (Data Card)</td><td>مطلب التدقيق والتكرار</td><td>لا أحد يعرف ماذا حُذف ولماذا</td></tr>
+</table>
+
+<h2>5.1 تفصيل القرارات غير البديهية</h2>
+<h3>(أ) لماذا الحذف على «الميزات + التسمية» وليس على الميزات وحدها</h3>
+<p>الطريقة الشائعة هي حذف أي صف تتكرر ميزاته، بغض النظر عن تسميته. في مجموعة غير متوازنة بنسبة ٢.٤٪ هذه الطريقة <b>خطيرة</b>: لو ظهر متجه ميزات أولًا بتسمية «سليم» ثم ظهر نفسه بتسمية «هجوم»، فسيُحذف صف الهجوم — أي أنك تحذف إشارة نادرة لصالح صف شائع. لذلك وحدة التنظيف:</p>
+<ul>
+  <li>تحذف التكرار على مفتاح <b>(الميزات + التسمية)</b> → يمنع التسريب داخل الفئة نفسها.</li>
+  <li>تحتفظ بالصفوف التي تشترك في الميزات وتختلف في التسمية، <b>وتعدّها</b> في حقل <code>ambiguous_flows</code>.</li>
+</ul>
+<div class="tip">هذا الحقل ليس تفصيلًا تقنيًا: هو <b>دليل على ضجيج تسمية</b> داخل المجموعة. إن ظهر عدد كبير منه، فذلك سبب وجيه لذكر أن سقف الدقة المتوقّع محدود بطبيعة البيانات لا بجودة نموذجك.</div>
+
+<h3>(ب) لماذا السقف لكل «نوع خام» لا لكل «عائلة»</h3>
+<p><code>DDoS-SYN_Flood</code> وحده قد يفوق كل عائلات أخرى. لو سقفت لكل عائلة، لابتلعت SYN_Flood حصة العائلة كلها واختفت بقية أنواع DDoS من التدريب. السقف لكل نوع خام يضمن أن <b>الـ٣٣ نوعًا كلها ممثَّلة</b>.</p>
+
+<h3>(ج) لماذا لا نُوحّد المقاييس (StandardScaler) قبل Isolation Forest</h3>
+<p>IF يعمل على انقسامات عشوائية لكل بُعد على حِدة؛ التوحيد لا يغيّر رتبة القيم وبالتالي لا يغيّر النتيجة عمليًا، لكنه يُصعّب تفسير SHAP (تصبح القيم «درجات معيارية» لا «بايت/ثانية»). أبقينا القيم الخام، والتحويل يُطبَّق فقط إن انتقلنا إلى Autoencoder.</p>
+
+<h1>6. ثلاثة أخطاء وُجدت في الكود — وما تم إصلاحه</h1>
+<p>هذه ليست ملاحظات نظرية: كل واحدة شُغّلت فعليًا على الكود الحالي.</p>
+
+<h2>6.1 الخطأ الأول: انهيار فوري على نسخة HuggingFace <span class="tag t1">مُصلَح</span></h2>
+<p>نسخة المرآة تحمل عمودين: <code>Label</code> (نص: <code>Mirai-greeth_flood</code>) و<code>label</code> (٠/١ مشتق). دالة <code>normalize_column</code> تُطبّع الاثنين إلى <code>label</code>، فيسقط التحميل على العمود الرقمي:</p>
+<div class="num">CRASH: ValueError | Unknown CICIoT2023 label: '1'</div>
+<p><b>الإصلاح:</b> اختيار عمود التسمية يُبنى على <b>النوع</b> لا على الاسم — يُفضَّل العمود النصي دائمًا. وإن كان الملف يحتوي تسمية ثنائية فقط، تُرفع رسالة صريحة تقول ذلك، بدل «تسمية مجهولة: 1».</p>
+
+<h2>6.2 الخطأ الثاني: اختفاء ١٠ ميزات بصمت <span class="tag t2">تم الإبلاغ بدل الإسقاط</span></h2>
+<p>مرآة HF فيها ٣٩ ميزة فقط. المخطط عندنا ٤٨. التحميل القديم كان يأخذ تقاطع الأعمدة <b>بصمت</b>، فتدرّب على ٣٨ ميزة وأنت تظنها ٤٨:</p>
+<div class="num">features 38/48
+MISSING: flow_duration, Duration, Srate, Drate, urg_flag_number,
+         urg_count, Magnitue, Radius, Covariance, Weight
+EXTRA  : igmp</div>
+<p><b>الإصلاح:</b> الوحدة الجديدة تُبلّغ بالعدد الفعلي وقائمة الناقص في كل تشغيل، وتوفّر <code>--strict-schema</code> للرفض عند أي نقص (للملف الرسمي). الملاحظة الجدية هنا: <code>Srate</code> — من أقوى ميزات SHAP في تجاربنا — هي واحدة من الناقص.</p>
+
+<h2>6.3 الخطأ الثالث: نفس الاسم، وحدة مختلفة <span class="tag t3">يحتاج قرارًا</span></h2>
+<p><code>IAT</code> في الملف الرسمي متوسطه ≈ ٨٣ مليون، وفي مرآة HF في حدود ١٠<sup>-4</sup>. أي عتبة أو عرض نواة (LIME kernel width) تحسبها من نسخة تكون خاطئة على الأخرى. هذا لا يُصلَح بكود، بل بقرار موثّق: <b>اختر نسخة واحدة، واكتبها في بطاقة البيانات، واشتق كل العتبات منها.</b></p>
+
+<h2>6.4 العيب الرابع (كامن): قواعد تصمت بدل أن تفشل</h2>
+<p><code>rules.py</code> يقرأ الميزات بـ <code>r.get("Srate", 0)</code>. لو غاب العمود، لا تنهار القاعدة — بل تُقيَّم على صفر فلا تُطلق أبدًا. أي أن ميزة ناقصة تُنتج <b>قاعدة ميتة لا يلاحظها أحد</b>. التوصية: تحقّق من وجود الميزات المطلوبة لكل قاعدة عند الإقلاع، وارفع خطأً واضحًا. (لم أُعدّل <code>rules.py</code> — بانتظار موافقتك.)</p>
+
+<h1>7. المعمارية الجديدة</h1>
+<div class="num">detection/schema.py     ← المخطط القانوني + قواعد التسمية (لم يُلمَس)
+detection/data.py       ← التحميل القديم (لم يُلمَس؛ يبقى متوافقًا)
+detection/clean.py      ← جديد: التحقق، التطبيع، التسمية، التكرار، السقف
+scripts/build_dataset.py← جديد: واجهة سطر أوامر تبني الناتج + بطاقة البيانات</div>
+
+<h2>7.1 ما تفعله <code>detection/clean.py</code></h2>
+<table>
+  <tr><th style="width:34%">الدالة</th><th>المسؤولية</th></tr>
+  <tr><td><code>pick_label_column</code></td><td>اختيار عمود التسمية الصحيح (نصي مقابل ثنائي) قبل إعادة التسمية</td></tr>
+  <tr><td><code>feature_rename_map</code></td><td>مطابقة الأسماء الخام بالمخطط + تسجيل الناقص والمُسقَط</td></tr>
+  <tr><td><code>normalize_frame</code></td><td>تحويل رقمي، inf→NaN، إسقاط الصفوف الناقصة <b>مع عدّها</b>، تحويل ٣٣ تسمية إلى ٨ فئات، حفظ النوع الخام في <code>attack_type</code></td></tr>
+  <tr><td><code>dedupe_frame</code></td><td>حذف التكرار على (ميزات+تسمية) عبر المقاطع، مع عدّ المتجهات الملتبسة</td></tr>
+  <tr><td><code>cap_per_group</code></td><td>سقف عشوائي ثابت البذرة لكل نوع خام</td></tr>
+  <tr><td><code>constant_columns</code></td><td>كشف الأعمدة عديمة التباين</td></tr>
+  <tr><td><code>CleanReport</code></td><td>محاسبة كاملة: داخل/خارج، ناقص، مجهول، مكرر، ملتبس، مسقوف + توزيع التسميات قبل/بعد</td></tr>
+</table>
+
+<h2>7.2 واجهة الاستخدام</h2>
+<div class="num"># بناء كامل
+python -m scripts.build_dataset --src data/raw --out data/processed/ciciot2023.parquet
+
+# عيّنة سريعة للتطوير (٢٠٠ ألف صف، سقف ٥٠٠٠ لكل نوع)
+python -m scripts.build_dataset --src data/raw --rows 200000 --max-per-class 5000
+
+# التحقق من أن الملف رسمي كامل المخطط
+python -m scripts.build_dataset --src data/raw --strict-schema
+
+# بلا حذف تكرارات (لقياس أثر التسريب فقط — لا للتدريب)
+python -m scripts.build_dataset --src data/raw --no-dedupe</div>
+<p class="mini">الناتج: جدول نظيف + ملف <code>&lt;name&gt;.card.json</code> يحتوي بصمة الأعمدة، وكل عدّاد حذف، والبذرة، وقائمة الميزات الثابتة. هذه هي «بطاقة البيانات» التي تُرفَق بالورقة. إن لم يكن <code>pyarrow</code> مثبتًا، يكتب السكربت <code>.csv.gz</code> ويُنبّه بدل أن يفشل.</p>
+
+<h2>7.3 تشغيل حقيقي على ٢٢٠٠ تدفق</h2>
+<p>ملف اختباري بُني من مولّد المحاكاة في المشروع (٤ تسميات هجومية، ١٠٪ صفوف مكرّرة عمدًا، صفّان بقيمة <code>inf</code>، صف بتسمية خارج التصنيف، وعمودان إضافيان لا وجود لهما في المخطط):</p>
+<div class="num">rows in/out      2,200 -> 1,100
+  missing feats  1
+  unknown labels 1
+  duplicates     200
+  ambiguous      0   (same flow, different label)
+  capped         898
+features         48/48
+unknown labels   {'UnknownAttackKind': 1}
+
+class distribution (after):
+  BenignTraffic       300  27.27%
+  DoS                200  18.18%
+  Recon              200  18.18%
+  DDoS               200  18.18%
+  Mirai              200  18.18%</div>
+<div class="warn">
+<b>اقرأ السطر «constant feats» في تشغيلك الحقيقي بعناية.</b> في هذا التشغيل ظهرت ٢٧ ميزة ثابتة — وهذا <b>أثر للمحاكي</b> الذي يترك أعمدة عديدة صفرًا، لا حكمًا على الداتاسِت الحقيقي. القيمة الحقيقية للسطر تظهر على الملف الرسمي: كل عمود يظهر هناك ثابتًا يمكن إسقاطه بأمان.
+</div>
+
+<h1>8. ماذا تفعل الآن — قائمة عمل</h1>
+<table>
+  <tr><th style="width:5%">#</th><th style="width:34%">العمل</th><th>الشرط / الملاحظة</th></tr>
+  <tr><td>١</td><td>تنزيل النسخة الرسمية (أو مرآة HF مع تسجيل سبب الاختيار)</td><td>الخادم الرسمي متوقف للصيانة اليوم</td></tr>
+  <tr><td>٢</td><td><code>pip install pyarrow</code></td><td>مُستحسن: Parquet أسرع ١٠× من CSV.gz في التحميل المتكرر</td></tr>
+  <tr><td>٣</td><td>تشغيل <code>build_dataset --strict-schema</code> مرة واحدة على الملف الرسمي</td><td>يحسم عدد الميزات الفعلي (٤٦/٤٧/٤٨) نهائيًا</td></tr>
+  <tr><td>٤</td><td>مراجعة <code>card.json</code> والاحتفاظ به في <code>docs/</code></td><td>هو مصدر أرقام قسم البيانات في الورقة</td></tr>
+  <tr><td>٥</td><td>إخراج <code>Weight</code> من <code>FEATURE_COLUMNS</code></td><td>يحتاج موافقتك: يمسّ أبعاد النموذج والاختبارات</td></tr>
+  <tr><td>٦</td><td>إضافة تحقق ميزات القواعد في <code>rules.py</code></td><td>يمنع القواعد الميتة (بند 6.4)</td></tr>
+  <tr><td>٧</td><td>تدريب IF على السليم، وقياس PR-AUC وRecall@FPR=1٪</td><td>لا تُبلّغ الدقة إطلاقًا</td></tr>
+  <tr><td>٨</td><td>معايرة عتبات القواعد السبع من الكمّيات السليمة</td><td>ثم قياس الدقة والتغطية لكل قاعدة</td></tr>
+  <tr><td>٩</td><td>تشغيل SHAP على ٥٠٠ تدفق هجومي و٥٠٠ سليم، ومقارنة أعلى الميزات بتجارب المحاكي</td><td>هل ما زالت <code>Srate</code> مهيمنة؟</td></tr>
+  <tr><td>١٠</td><td>كتابة قسم «البيانات والقيود» في الورقة من بند 4.2</td><td>الشفافية هنا تحمي المراجعة</td></tr>
+</table>
+
+<h1>9. المراجع</h1>
+<ol class="mini">
+  <li>Neto, E. C. P., Dadkhah, S., Ferreira, R., Zohourian, A., Lu, R., &amp; Ghorbani, A. A. (2023). <i>CICIoT2023: A Real-Time Dataset and Benchmark for Large-Scale Attacks in IoT Environment</i>. Sensors, 23(13), 5941.</li>
+  <li>Canadian Institute for Cybersecurity — صفحة مجموعة البيانات: <code>unb.ca/cic/datasets/iotdataset-2023.html</code></li>
+  <li>مرآة معالَجة مسبقًا: <code>huggingface.co/datasets/lacg030175/CIC-IoT-2023</code> (≈١.٣M صف، ٣٩ ميزة)</li>
+  <li>مسح ٢٠٢٦ (١٥٣ دراسة) — تحليلنا المحلي في <code>docs/</code> مع ترتيب المراجع ذات الصلة المباشرة</li>
+  <li>Liu, F. T., Ting, K. M., &amp; Zhou, Z.-H. (2008). <i>Isolation Forest</i>. ICDM.</li>
+  <li>Lundberg, S. M., &amp; Lee, S.-I. (2017). <i>A Unified Approach to Interpreting Model Predictions</i>. NeurIPS.</li>
+  <li>Ribeiro, M. T., Singh, S., &amp; Guestrin, C. (2016). <i>"Why Should I Trust You?"</i>. KDD.</li>
+  <li>Saito, T., &amp; Rehmsmeier, M. (2015). <i>The Precision-Recall Plot Is More Informative than the ROC Plot…</i>. PLoS ONE.</li>
+</ol>
+
+<div class="footer">
+CERBERUS — وحدة تنظيف CICIoT2023 · ٣ ديسمبر ٢٠٢٦<br>
+الكود: <code>detection/clean.py</code> · <code>scripts/build_dataset.py</code> · <code>tests/test_clean.py</code> (٢٢ اختبارًا)
+</div>
+
+</body>
+</html>

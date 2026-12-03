@@ -1,0 +1,286 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<title>أي جزء من CICIoT2023 سنستخدمه بالظبط — وكيف يُنظَّف</title>
+<style>
+  @page { size: A4; margin: 16mm 14mm; }
+  body { font-family: "Segoe UI", Tahoma, Arial, sans-serif; font-size: 10.5pt; line-height: 1.75; color: #1a1a2e; margin: 0; }
+  h1 { font-size: 17.5pt; color: #0f3460; border-bottom: 3px solid #e94560; padding-bottom: 6px; margin-top: 26px; }
+  h2 { font-size: 13.2pt; color: #16213e; border-inline-start: 5px solid #e94560; padding-inline-start: 9px; margin-top: 20px; }
+  h3 { font-size: 11.3pt; color: #0f3460; margin-top: 14px; margin-bottom: 4px; }
+  table { border-collapse: collapse; width: 100%; margin: 8px 0; font-size: 9.2pt; }
+  th { background: #16213e; color: #fff; padding: 5px 7px; text-align: right; }
+  td { border: 1px solid #cfd8e3; padding: 4px 7px; vertical-align: top; }
+  tr:nth-child(even) td { background: #f4f7fb; }
+  .cover { text-align: center; padding-top: 42px; }
+  .cover h1 { border: none; font-size: 25pt; line-height: 1.35; }
+  .cover .sub { font-size: 12pt; color: #555; margin-top: 6px; }
+  .badge { display: inline-block; background: #0f3460; color: #fff; padding: 3px 12px; border-radius: 13px; font-size: 9pt; margin: 3px; }
+  .tip { background: #eaf2fb; border-inline-start: 4px solid #0f3460; padding: 7px 11px; margin: 9px 0; font-size: 10pt; }
+  .warn { background: #fff6e5; border-inline-start: 4px solid #f0a500; padding: 7px 11px; margin: 9px 0; font-size: 10pt; }
+  .bad { background: #fdecec; border-inline-start: 4px solid #c62828; padding: 7px 11px; margin: 9px 0; font-size: 10pt; }
+  .good { background: #eef7ee; border-inline-start: 4px solid #1a7f37; padding: 7px 11px; margin: 9px 0; font-size: 10pt; }
+  ul, ol { padding-inline-start: 19px; }
+  li { margin-bottom: 3px; }
+  code { background: #eef1f6; padding: 1px 4px; border-radius: 3px; font-family: Consolas, monospace; font-size: 8.9pt; direction: ltr; unicode-bidi: embed; }
+  .num { background: #f7f9fc; border: 1px solid #c9d6e8; border-radius: 6px; padding: 9px 12px; margin: 9px 0; direction: ltr; font-family: Consolas, monospace; font-size: 8.7pt; text-align: left; white-space: pre-wrap; }
+  .footer { margin-top: 30px; padding-top: 8px; border-top: 1px solid #999; font-size: 8.6pt; color: #666; text-align: center; }
+  .mini { font-size: 9.2pt; color: #555; }
+  .part { background: #16213e; color: #fff; padding: 5px 12px; border-radius: 5px; font-size: 10.8pt; margin-top: 24px; }
+  .tag { display: inline-block; padding: 1px 8px; border-radius: 9px; font-size: 8.4pt; color: #fff; }
+  .t1 { background: #c62828; } .t2 { background: #e07b00; } .t3 { background: #5a6b85; } .t4 { background: #1a7f37; }
+  .small { font-size: 8.8pt; }
+  td.c { text-align: center; }
+</style>
+</head>
+<body>
+
+<div class="cover">
+  <h1>أي جزء من CICIoT2023<br>سندخله إلى CERBERUS؟</h1>
+  <div class="sub">قرار النطاق، والأرقام المتوقعة، وخط التنظيف المطبَّق على هذا الجزء وحده<br>مع نتيجة تشغيل فعلية وبطاقة بيانات لأثر التدقيق</div>
+  <div style="margin-top:14px;">
+    <span class="badge">46.7M → 199K</span>
+    <span class="badge">34 تسمية → 8 فئات</span>
+    <span class="badge">train / val / test مُميَّزة</span>
+    <span class="badge">3 ديسمبر 2026</span>
+  </div>
+</div>
+
+<h1>0. الجواب في ستة أسطر</h1>
+<ol>
+  <li><b>لا، لن نستخدم الـ٤٦.٧ مليون صف كلها.</b> استخدامها كاملًا لا يحسّن الكشف، ويستهلك ١٣ جيجابايت ووقتًا لا يملكه مشروع في مرحلته الأولى.</li>
+  <li>سنستخدم <b>عيّنة طبقية مُقاسة</b>: <b>١٠٠٬٠٠٠ صف سليم</b> + <b>٣٬٠٠٠ صف لكل نوع هجوم من الـ٣٣</b> ≈ <b>١٩٩٬٠٠٠ صف</b>.</li>
+  <li>سبب الرقمين مختلف: السليم هو المادة الوحيدة التي يتدرّب عليها Isolation Forest، فنحتاج منه كثيرًا. والهجوم يُستخدم للتقييم وتفسير SHAP، و٣٠٠٠ صف لكل سلوك تكفي وتزيد.</li>
+  <li>الترتيب إجباري: <b>تطبيع ← حذف تكرار ← سقف ← تقسيم</b>. لو عكست أي خطوتين، حصل تسريب وتضخّمت النتائج.</li>
+  <li>كل ما سُقط يُعَدّ ويُكتب في بطاقة بيانات — لا حذف صامت.</li>
+  <li>أوامر جاهزة في القسم ٨؛ والأرقام المتوقعة لكل تسمية من الـ٣٤ في القسم ٣.</li>
+</ol>
+
+<h1>1. لماذا لا نستخدم كل البيانات</h1>
+<table>
+  <tr><th style="width:22%">السبب</th><th>التفصيل</th><th style="width:22%">الأثر لو تجاهلناه</th></tr>
+  <tr><td><b>لا معلومة جديدة</b></td><td>٦٠٪ من الصفوف هي DDoS بأنواعه. الصف رقم ٥٠٠٬٠٠٠ من SYN_Flood يُشبه الصف رقم ٥٠٠ — نفس السلوك مُعادًا. التعلّم غير المُوجَّه (IF) يقدّر <i>التوزيع</i>، والتوزيع يظهر من عيّنة كبيرة سليمة التوزيع.</td><td>وقت تدريب أطول بلا مكسب</td></tr>
+  <tr><td><b>الاختلال يسحق الباقي</b></td><td>الداتاسِت ٩٧.٦٪ هجوم. لو دربنا مصنِّفًا على الكل، تعلّم أن يقول «هجوم» دائمًا ويحقق ٩٧.٦٪ دقة.</td><td>نموذج بلا قيمة + رقم مضلّل في الورقة</td></tr>
+  <tr><td><b>التفسير مستحيل على هذا الحجم</b></td><td>SHAP على ٤٦.٧ مليون صف = ساعات/أيام. نحتاج ٥٠٠–١٠٠٠ صف فقط لاستخراج أنماط التفسير.</td><td>لا تفسيرات = لا مطابقة لمتطلّب «كل إنذار مُفسَّر»</td></tr>
+  <tr><td><b>حدود العتاد</b></td><td>الـ gateway المستهدف Raspberry Pi / mini PC. الملف النهائي يجب أن يُحمَّل ويُدرَّب عليه في دقائق، لا أن يُنقل بين أجهزة.</td><td>دورة تطوير بطيئة</td></tr>
+  <tr><td><b>تكلفة التكرار</b></td><td>كل تجربة جديدة تعيد التحميل. ملف ١٣ جيجابايت × عشرات التجارب = ساعات ضائعة.</td><td>لا يمكن تجربة قرارات مختلفة</td></tr>
+</table>
+<div class="tip">
+<b>الرد على الاعتراض المتوقّع:</b> «ألستم تُضعفون النتائج بأخذ عيّنة؟» لا. ما نفعله هو <b>أخذ عيّنة طبقية موثّقة</b> (stratified subsample) لكل نوع خام، وهو أسلوب قياسي ومقبول <b>بشرط</b> ذكر النسبة في الورقة (≈٠.٤٣٪ من الصفوف) وأن التقييم جرى على عيّنة بنفس توزيع الأنواع. ما لا يجوز هو أن تكتب «دُرِّب على CICIoT2023» وتوحي بأنه دُرِّب على كل صفوفه.
+</div>
+
+<h1>2. القرار: ثلاثة أحجام لا حجم واحد</h1>
+<table>
+  <tr><th style="width:14%">الملف</th><th style="width:16%">الحجم</th><th style="width:26%">السقف</th><th>لمن</th></tr>
+  <tr><td><b>smoke</b></td><td>≈ ١٠ آلاف</td><td>٢٠٠ لكل نوع + ٣٬٠٠٠ سليم</td><td>اختبارات الوحدة والـ CI. يجب أن يعمل في ثوانٍ، وكل تسمية موجودة فيه.</td></tr>
+  <tr><td><b>bench</b> <span class="tag t4">الافتراضي</span></td><td>≈ ١٩٩ ألف</td><td>٣٬٠٠٠ لكل نوع + ١٠٠٬٠٠٠ سليم</td><td>تدريب IF، معايرة عتبات القواعد، تقييم الدمج، SHAP/LIME، أرقام الورقة.</td></tr>
+  <tr><td><b>full</b></td><td>≈ ٤٦.٧ مليون</td><td>بلا سقف</td><td>اختياري: لو احتجت رقمًا على التوزيع الكامل غير المسقوف. يحتاج قرصًا وتخطيطًا.</td></tr>
+</table>
+<div class="good">
+<b>لماذا ثلاثة وليس واحدًا:</b> الـ smoke يمنع الاختبارات من الاعتماد على ملف كبير؛ والـ bench هو ما تعمل عليه فعلًا؛ والـ full يبقى متاحًا لكنه ليس المدخل اليومي. الثلاثة تُبنى من نفس الأمر بتغيير <code>--profile</code>، وبنفس الكود، فتبقى النتائج قابلة للمقارنة.
+</div>
+
+<h1>3. مين بالظبط — الـ٣٤ تسمية واحدًا واحدًا</h1>
+<p>هذا هو الجدول الذي يجيب عن سؤالك حرفيًا: كل تسمية خام في الداتاسِت، سقفها في ملف <b>bench</b>، وعدد الصفوف المتوقع بعد التنظيف.</p>
+
+<h2>3.1 السليم — المادة الوحيدة للتدريب</h2>
+<table>
+  <tr><th style="width:26%">التسمية الخام</th><th style="width:10%">الفئة</th><th style="width:14%">موجود</th><th style="width:12%">نأخذ</th><th>لماذا هذا الرقم</th></tr>
+  <tr><td><code>BenignTraffic</code></td><td>سليم</td><td>≈ ١.١ مليون</td><td class="c"><b>١٠٠٬٠٠٠</b></td><td>يُقسَّم ٧٠/١٠/٢٠ → ٢٠ ألف صف اختبار سليم. عتبة FPR=١٪ تُقدَّر حينها من ٢٠٠ حالة ⇒ خطأ معياري ≈ ٠.٠٧٪. أقل من ذلك يجعل العتبة نفسها غير مستقرة.</td></tr>
+</table>
+<div class="tip">
+<b>لماذا لا نأخذ كل ١.١ مليون صف سليم؟</b> لأن ١٠٠ ألف كافية إحصائيًا لتقدير الكمّيات المئوية (٩٥، ٩٩) التي تُبنى عليها المعايرة، وزمن تدريب IF يتناسب تقريبًا مع عدد الصفوف. ١٠٠ ألف × ٤٨ ميزة = ٤.٨ مليون قيمة — حجم صغير يسمح بتجربة عشرات الإعدادات في نفس الجلسة. ولو ظهر أن المعايرة حسّاسة، الرفع إلى ٣٠٠ ألف سطر واحد في التكوين.
+</div>
+
+<h2>3.2 الهجمات — ٣٣ نوعًا، كلها ممثَّلة</h2>
+<table>
+  <tr><th style="width:14%">العائلة</th><th>النوع الخام</th><th style="width:10%">السقف</th><th style="width:12%">المجموع</th></tr>
+  <tr><td rowspan="12"><b>DDoS</b><br><span class="mini">١٢ نوعًا<br>٣٦٬٠٠٠ صف</span></td><td><code>DDoS-ICMP_Flood</code></td><td class="c">٣٬٠٠٠</td><td rowspan="12" class="c">٣٦٬٠٠٠</td></tr>
+  <tr><td><code>DDoS-UDP_Flood</code></td><td class="c">٣٬٠٠٠</td></tr>
+  <tr><td><code>DDoS-TCP_Flood</code></td><td class="c">٣٬٠٠٠</td></tr>
+  <tr><td><code>DDoS-PSHACK_Flood</code></td><td class="c">٣٬٠٠٠</td></tr>
+  <tr><td><code>DDoS-SYN_Flood</code></td><td class="c">٣٬٠٠٠</td></tr>
+  <tr><td><code>DDoS-RSTFINFlood</code></td><td class="c">٣٬٠٠٠</td></tr>
+  <tr><td><code>DDoS-SynonymousIP_Flood</code></td><td class="c">٣٬٠٠٠</td></tr>
+  <tr><td><code>DDoS-ICMP_Fragmentation</code></td><td class="c">٣٬٠٠٠</td></tr>
+  <tr><td><code>DDoS-UDP_Fragmentation</code></td><td class="c">٣٬٠٠٠</td></tr>
+  <tr><td><code>DDoS-ACK_Fragmentation</code></td><td class="c">٣٬٠٠٠</td></tr>
+  <tr><td><code>DDoS-HTTP_Flood</code></td><td class="c">٣٬٠٠٠</td></tr>
+  <tr><td><code>DDoS-SlowLoris</code></td><td class="c">٣٬٠٠٠</td></tr>
+
+  <tr><td rowspan="4"><b>DoS</b><br><span class="mini">٤ أنواع<br>١٢٬٠٠٠ صف</span></td><td><code>DoS-UDP_Flood</code></td><td class="c">٣٬٠٠٠</td><td rowspan="4" class="c">١٢٬٠٠٠</td></tr>
+  <tr><td><code>DoS-TCP_Flood</code></td><td class="c">٣٬٠٠٠</td></tr>
+  <tr><td><code>DoS-SYN_Flood</code></td><td class="c">٣٬٠٠٠</td></tr>
+  <tr><td><code>DoS-HTTP_Flood</code></td><td class="c">٣٬٠٠٠</td></tr>
+
+  <tr><td rowspan="3"><b>Mirai</b><br><span class="mini">٣ أنواع<br>٩٬٠٠٠ صف</span></td><td><code>Mirai-greeth_flood</code></td><td class="c">٣٬٠٠٠</td><td rowspan="3" class="c">٩٬٠٠٠</td></tr>
+  <tr><td><code>Mirai-greip_flood</code></td><td class="c">٣٬٠٠٠</td></tr>
+  <tr><td><code>Mirai-udpplain</code></td><td class="c">٣٬٠٠٠</td></tr>
+
+  <tr><td rowspan="5"><b>Recon</b><br><span class="mini">٥ أنواع<br>١٥٬٠٠٠ صف</span></td><td><code>Recon-PingSweep</code></td><td class="c">٣٬٠٠٠</td><td rowspan="5" class="c">١٥٬٠٠٠</td></tr>
+  <tr><td><code>Recon-OSScan</code></td><td class="c">٣٬٠٠٠</td></tr>
+  <tr><td><code>Recon-PortScan</code></td><td class="c">٣٬٠٠٠</td></tr>
+  <tr><td><code>VulnerabilityScan</code></td><td class="c">٣٬٠٠٠</td></tr>
+  <tr><td><code>HostDiscovery</code></td><td class="c">٣٬٠٠٠</td></tr>
+
+  <tr><td rowspan="6"><b>Web-based</b><br><span class="mini">٦ أنواع<br>١٨٬٠٠٠ صف</span></td><td><code>BrowserHijacking</code></td><td class="c">٣٬٠٠٠</td><td rowspan="6" class="c">١٨٬٠٠٠</td></tr>
+  <tr><td><code>CommandInjection</code></td><td class="c">٣٬٠٠٠</td></tr>
+  <tr><td><code>SqlInjection</code></td><td class="c">٣٬٠٠٠</td></tr>
+  <tr><td><code>XSS</code></td><td class="c">٣٬٠٠٠</td></tr>
+  <tr><td><code>Backdoor_Malware</code></td><td class="c">٣٬٠٠٠</td></tr>
+  <tr><td><code>Uploading_Attack</code></td><td class="c">٣٬٠٠٠</td></tr>
+
+  <tr><td rowspan="2"><b>Spoofing</b><br><span class="mini">نوعان<br>٦٬٠٠٠ صف</span></td><td><code>MITM-ArpSpoofing</code></td><td class="c">٣٬٠٠٠</td><td rowspan="2" class="c">٦٬٠٠٠</td></tr>
+  <tr><td><code>DNS_Spoofing</code></td><td class="c">٣٬٠٠٠</td></tr>
+
+  <tr><td><b>BruteForce</b><br><span class="mini">نوع واحد</span></td><td><code>DictionaryBruteForce</code></td><td class="c">٣٬٠٠٠</td><td class="c">٣٬٠٠٠</td></tr>
+
+  <tr><td colspan="2"><b>الإجمالي المتوقّع (bench)</b></td><td class="c">—</td><td class="c"><b>≈ ١٩٩٬٠٠٠</b></td></tr>
+</table>
+<p class="mini">«٣٬٠٠٠» تعني «٣٬٠٠٠ أو ما هو متاح إن كان النوع أقل من ذلك» — مثل <code>DictionaryBruteForce</code> الذي قد يكون في حدود آلاف الصفوف فقط. السكربت لا يخترع صفوفًا: يأخذ الأصغر من السقف والمتاح.</p>
+
+<h2>3.3 ماذا نستبعد من الـ٤٦.٧ مليون — ولماذا هذا ليس خسارة</h2>
+<table>
+  <tr><th style="width:30%">المستبعَد</th><th style="width:14%">الحجم التقريبي</th><th>لماذا</th></tr>
+  <tr><td>الصفوف الزائدة عن السقف</td><td>≈ ٤٦.٥ مليون</td><td>تكرار لنفس السلوك. لا تُضيف قدرة تمييز، وتُضيف زمنًا.</td></tr>
+  <tr><td>الصفوف المكرّرة حرفيًا</td><td>ملايين (بالدمج بين الملفات)</td><td>لا تعلّم شيئًا جديدًا، <b>وتُسرّب</b> إن بقيت قبل التقسيم.</td></tr>
+  <tr><td>صفوف فيها <code>inf</code> أو خلايا غير قابلة للتحويل</td><td>آلاف</td><td>لا يمكن حساب مسافة أو انقسام عليها؛ تُعَدّ وتُذكر بدل أن تُصفَّر بصمت.</td></tr>
+  <tr><td>تسميات خارج التصنيف الثماني</td><td>قليل</td><td>لا نعرف سياسة استجابة لها؛ تُعَدّ وتُذكر (أو تُبقى كـ<code>Unknown</code> بعلامة <code>--keep-unknown</code>).</td></tr>
+  <tr><td>عمود <code>Weight</code></td><td>عمود واحد</td><td>وزن أخذ عينات من PySpark وليس خاصية تدفق. يظهر تلقائيًا في تقرير الأعمدة الثابتة.</td></tr>
+</table>
+
+<h1>4. الترتيب: خمس خطوات لا تُبدَّل</h1>
+<div class="num">raw CSV
+  → 1. تطبيع الأسماء + تحويل رقمي + inf→NaN        (normalize_frame)
+  → 2. إسقاط الناقص/المجهول  مع العدّ                (نفس الدالة)
+  → 3. حذف التكرار على (الميزات + التسمية)           (dedupe_frame)
+  → 4. سقف لكل نوع خام + سقف منفصل للسليم            (cap_per_group)
+  → 5. تقسيم طبقي train/val/test                     (assign_split)
+  → Parquet + card.json</div>
+<table>
+  <tr><th style="width:8%">الخطوة</th><th style="width:34%">لماذا في هذا الموضع</th><th>ماذا يحدث لو تحرّكت</th></tr>
+  <tr><td>٣ قبل ٤</td><td>الحذف أولًا يجعل السقف يختار من صفوف فريدة فعلًا</td><td>لو سقفت أولًا ثم حذفت، قد ينتهي نوع كامل بأقل من السقف لأن نصف صفوفه كان مكرّرًا</td></tr>
+  <tr><td>٤ قبل ٥</td><td>التقسيم يُحسب على المجموعة النهائية، فتبقى النسب ٧٠/١٠/٢٠ مضبوطة</td><td>لو قسّمت ثم سقفت، يختلّ التوازن بين الأجزاء ويصبح val أصغر من المخطَّط</td></tr>
+  <tr><td>٥ أخيرًا</td><td>التقسيم طبقي على <b>النوع الخام</b> لا على العائلة</td><td>التقسيم على العائلة قد يُخفي نوعًا كاملًا في اختبار لم يرَه التدريب</td></tr>
+</table>
+<div class="warn">
+<b>قاعدة ذهبية:</b> لا تُقسِّم قبل الحذف، ولا تُطبِّع (fit scaler) قبل التقسيم. أي إحصاء يُحسب على البيانات كلها (متوسط، انحراف، كمّيات) ثم يُستخدم في التدريب = تسريب. في هذا الخط لا يوجد تطبيع fit أصلًا: IF لا يحتاجه، والتحويل — إن لزم لاحقًا لـAutoencoder — يُدرَّب على <code>train</code> فقط.
+</div>
+
+<h1>5. ماذا يحتوي كل جزء من التقسيم</h1>
+<table>
+  <tr><th style="width:12%">الجزء</th><th style="width:10%">النسبة</th><th style="width:14%">الحجم (bench)</th><th>الاستخدام</th></tr>
+  <tr><td><b>train</b></td><td>٧٠٪</td><td>≈ ١٣٩٬٣٠٠</td><td>تدريب IF على صفوفه السليمة فقط، وبناء بصمات/إحصاءات مرجعية. لا يُلمَس في التقييم.</td></tr>
+  <tr><td><b>val</b></td><td>١٠٪</td><td>≈ ١٩٬٩٠٠</td><td>معايرة الكمّيات (q05/q99) واختيار العتبة. أي قرار يُتخذ هنا، لا في test.</td></tr>
+  <tr><td><b>test</b></td><td>٢٠٪</td><td>≈ ٣٩٬٨٠٠</td><td>الأرقام المنشورة فقط: PR-AUC، Recall@FPR=1٪، Macro-F1، مصفوفة الارتباك. يُفتح مرة واحدة.</td></tr>
+</table>
+<div class="bad">
+<b>الخطأ الأشهر في المشاريع المشابهة:</b> ضبط العتبة على test لأنها «بتدي أحسن نتيجة». عندها الأرقام المنشورة تصف مدى ملاءمتك لمجموعة الاختبار، لا قدرة النظام. اجعل <code>val</code> هو مكان كل قرار، و<code>test</code> مكان كل رقم.
+</div>
+
+<h1>6. تشغيل فعلي — ماذا يحدث بالظبط</h1>
+<p>لتجربة الآلية قبل نزول الملف الرسمي، بنيتُ ملفًا بديلًا (stand-in) بميزات عشوائية و<b>بنفس توزيع العائلات الحقيقي</b> (DDoS ٥٩٪، DoS ١٧٪، Mirai ١٠٪، Recon ٥٪، Web ٤٪، Spoofing ٣٪، BruteForce ٠.٣٪، سليم ٢.٤٪)، مع ٣٪ صفوف مكرّرة عمدًا وخلية <code>inf</code>:</p>
+<div class="num">$ python -m scripts.build_dataset --src data/raw --out data/processed/bench.parquet --profile bench
+
+rows in/out      261,878 -> 92,250
+  missing feats  1
+  unknown labels 0
+  duplicates     7,628
+  ambiguous      0   (same flow, different label)
+  capped         161,999  (per type 3,000, benign 100,000)
+features         48/48
+constant feats   Weight
+
+class distribution (after):
+  DDoS            36,000  39.02%
+  Recon           12,500  13.55%
+  DoS             12,000  13.01%
+  Web-based       10,000  10.84%
+  Mirai            9,000   9.76%
+  Spoofing         6,000   6.50%
+  BenignTraffic    6,000   6.50%
+  BruteForce         750   0.81%
+
+split (stratified by attack type):
+  train           64,575  70.00%
+  val              9,227  10.00%
+  test            18,448  20.00%</div>
+<div class="warn">
+<b>اقرأ الأرقام بحذر — هذا ملف بديل لا الملف الرسمي.</b> الفرقان المهمّان: (١) السليم هنا ٦٬٠٠٠ فقط لأن البديل فيه ٢.٤٪ سليم من ٢٥٠ ألفًا، أما الرسمي ففيه ≈١.١ مليون سليم فيصل السقف إلى ١٠٠٬٠٠٠؛ (٢) لذلك ستكون نسبة DDoS في الملف الرسمي ≈١٨٪ لا ٣٩٪. ما يهم هنا هو <b>سلوك الآلية</b>: الحذف قبل السقف، والسقف لكل نوع، والتقسيم الطبقي — وكلها تعمل كما هو مخطَّط.
+</div>
+
+<h2>6.1 لماذا DDoS سيظل الأكبر حتى بعد السقف</h2>
+<p>١٢ نوعًا × ٣٬٠٠٠ = ٣٦٬٠٠٠، مقابل ٣٬٠٠٠ لـBruteForce. هذه نتيجة مقصودة وليست خللًا: DDoS فعلًا ١٢ سلوكًا مختلفًا، ولكل سلوك نمط ميزات مغاير. ولأن التقييم سيُبلَّغ عنه بـ<b>Macro-F1</b> (متوسط غير موزون لكل فئة) و<b>PR-AUC لكل عائلة</b>، فإن حجم DDoS لا «يشتري» نتيجة أفضل. في المقابل، لو سقفنا لكل عائلة بدلًا من كل نوع، لابتلع SYN_Flood حصة DDoS كلها واختفت ١١ سلوكًا.</p>
+
+<h1>7. بطاقة البيانات — أثر التدقيق</h1>
+<p>كل تشغيل يُنتج <code>&lt;name&gt;.card.json</code> بجوار الملف النظيف. هذا ما تحتاجه في الورقة وفي أي مراجعة:</p>
+<table>
+  <tr><th style="width:30%">الحقل</th><th>ماذا يثبت</th></tr>
+  <tr><td><code>source</code> / <code>generated_at</code></td><td>أي نسخة، ومن أي ملفات، ومتى — يُغلق باب «نتائج غير قابلة للتكرار»</td></tr>
+  <tr><td><code>budget</code></td><td>السقوف المطبَّقة فعليًا (النوع + السليم) وما إذا طُبِّق سقف أصلًا</td></tr>
+  <tr><td><code>cleaning.rows</code></td><td>داخل/خارج + كل عدّاد حذف: ناقص، مجهول، مكرّر، مسقوف</td></tr>
+  <tr><td><code>ambiguous_flows</code></td><td>عدد التدفقات التي ظهرت بأكثر من تسمية — مؤشر ضجيج تسمية في البيانات نفسها</td></tr>
+  <tr><td><code>columns.features</code> / <code>constant_features</code></td><td>الميزات المستخدمة فعلًا، والميزات عديمة التباين</td></tr>
+  <tr><td><code>split.rows</code></td><td>توزيع train/val/test — يُثبت أن التقييم على جزء لم يُدرَّب عليه</td></tr>
+</table>
+
+<h1>8. الأوامر الجاهزة</h1>
+<div class="num"># 1) الملف اليومي (تدريب + تقييم + تفسير)
+python -m scripts.build_dataset --src data/raw --out data/processed/bench.parquet --profile bench
+
+# 2) ملف الاختبارات السريعة (CI)
+python -m scripts.build_dataset --src data/raw --out data/processed/smoke.parquet --profile smoke
+
+# 3) التحقق مرة واحدة أن الملف رسمي كامل المخطط (يفشل بصوت عالٍ عند نقص ميزة)
+python -m scripts.build_dataset --src data/raw --profile smoke --strict-schema \
+    --out data/processed/_schema_check.parquet
+
+# 4) الأرقام النهائية على التوزيع الكامل (اختياري، ثقيل)
+python -m scripts.build_dataset --src data/raw --out data/processed/full.parquet \
+    --profile full --no-split
+
+# 5) لتشخيص أثر التسريب فقط — لا يُستخدم للتدريب
+python -m scripts.build_dataset --src data/raw --profile bench --no-dedupe \
+    --out data/processed/_leak_probe.parquet</div>
+<p class="mini">إن لم يكن <code>pyarrow</code> مثبتًا يكتب السكربت <code>.csv.gz</code> ويُنبّه. لتحميل أسرع بكثير: <code>pip install pyarrow</code>.</p>
+
+<h2>8.1 التحقق من الناتج</h2>
+<div class="num">&gt;&gt;&gt; import pandas as pd
+&gt;&gt;&gt; df = pd.read_parquet("data/processed/bench.parquet")
+&gt;&gt;&gt; df["split"].value_counts()
+&gt;&gt;&gt; df.groupby(["attack_class", "split"]).size().unstack()
+&gt;&gt;&gt; df.groupby("attack_type").size().sort_values()      # كل نوع ≥ 1
+&gt;&gt;&gt; df.isna().sum().sum()                                # صفر
+&gt;&gt;&gt; df.duplicated(subset=["split", *FEATURES]).sum()     # صفر داخل كل جزء</div>
+
+<h1>9. ما يجب أن يُكتب في الورقة عن هذا القرار</h1>
+<ol class="mini">
+  <li>«استُخدمت عيّنة طبقية بحجم ١٩٩٬٠٠٠ صف (٠.٤٣٪) من الإصدار X، بسقف ٣٬٠٠٠ لكل نوع هجوم و١٠٠٬٠٠٠ صف سليم، والبذرة ٤٢.»</li>
+  <li>«أُزيلت التكرارات على مستوى (الميزات، التسمية) قبل التقسيم، وأُبلغ عن عدد الصفوف المحذوفة في بطاقة البيانات المرفقة.»</li>
+  <li>«التقسيم طبقي على النوع الخام بنسبة ٧٠/١٠/٢٠؛ كل قرارات العتبة اتُّخذت على val، وtest لم تُلمس إلا للإبلاغ.»</li>
+  <li>«النموذج غير المُوجَّه دُرِّب على الصفوف السليمة في train فقط (N صفًا).»</li>
+  <li>«تُبلَّغ المقاييس كـ PR-AUC وRecall@FPR=1٪ وMacro-F1؛ لا تُبلَّغ الدقة بسبب اختلال ٩٧.٦٪.»</li>
+  <li>«القيود: لا MQTT، لا مُعرّف جهاز، لا ترتيب زمني — انظر القسم ٤ من مستند <code>2026-12-03_ciciot2023-explained</code>.»</li>
+</ol>
+
+<h1>10. الخطوات التالية</h1>
+<table>
+  <tr><th style="width:5%">#</th><th style="width:44%">العمل</th><th>يعتمد على</th></tr>
+  <tr><td>١</td><td>تنزيل الملف الرسمي ووضعه في <code>data/raw/</code></td><td>الخادم متوقف للصيانة — استخدم مرآة HF مع تسجيل ذلك إن طال</td></tr>
+  <tr><td>٢</td><td><code>--strict-schema</code> مرة واحدة</td><td>يحسم عدد الميزات الفعلي في الملف الرسمي</td></tr>
+  <tr><td>٣</td><td>بناء <code>bench.parquet</code> ومراجعة <code>card.json</code></td><td>بند ٨</td></tr>
+  <tr><td>٤</td><td>تدريب IF على سليم train + معايرة على val</td><td>٣</td></tr>
+  <tr><td>٥</td><td>أول تقرير أرقام على test</td><td>٤ — وبعدها لا تُعدّل العتبة</td></tr>
+  <tr><td>٦</td><td>معايرة عتبات القواعد السبع من كمّيات val السليمة</td><td>٣</td></tr>
+  <tr><td>٧</td><td>SHAP على ٥٠٠+٥٠٠ صف من test</td><td>٤</td></tr>
+  <tr><td>٨</td><td>مقارنة «نتائج المحاكي» بـ«نتائج CICIoT2023» في نفس الجدول</td><td>٥ و٧</td></tr>
+</table>
+
+<div class="footer">
+CERBERUS — قرار نطاق البيانات وتنظيف الجزء المستخدم · ٣ ديسمبر ٢٠٢٦<br>
+<code>scripts/build_dataset.py --profile smoke|bench|full</code> · <code>detection/clean.py</code> · ١٥٤ اختبارًا تمر
+</div>
+
+</body>
+</html>

@@ -25,6 +25,7 @@ identical attack row and quietly delete attack signal from an already
 """
 from __future__ import annotations
 
+import zlib
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -32,6 +33,7 @@ import pandas as pd
 from pandas.api.types import is_numeric_dtype
 
 from detection.schema import (
+    BENIGN_LABEL,
     BINARY_COLUMN,
     CATEGORY_COLUMN,
     FEATURE_COLUMNS,
@@ -44,6 +46,25 @@ from detection.schema import (
 #: Fine-grained raw label (``"DDoS-SYN_Flood"``). Kept so per-type balancing
 #: and error analysis stay possible after the 33 -> 8 collapse.
 ATTACK_TYPE_COLUMN = "attack_type"
+
+#: Assignment of a row to ``train`` / ``val`` / ``test``, computed after
+#: capping so the split is stratified and reproducible.
+SPLIT_COLUMN = "split"
+
+SPLIT_NAMES = ("train", "val", "test")
+
+#: Row budgets for the artifacts CERBERUS actually consumes. The full release
+#: is ~46.7M rows; training an unsupervised detector on every row of a single
+#: behaviour adds nothing but cost, so the working artifacts are subsamples
+#: taken per raw attack type (all 33 types stay represented).
+PROFILES: dict[str, dict[str, int]] = {
+    # CI / unit tests: fast, every label present.
+    "smoke": {"max_per_class": 200, "max_benign": 3_000},
+    # Training + evaluation artifact used by the detector and the paper.
+    "bench": {"max_per_class": 3_000, "max_benign": 100_000},
+    # Everything that survived cleaning (needs ~13 GB on disk).
+    "full": {"max_per_class": 0, "max_benign": 0},
+}
 
 #: Class emitted for labels outside the taxonomy (``--keep-unknown``).
 UNKNOWN_CATEGORY = "Unknown"
@@ -328,6 +349,7 @@ def cap_per_group(
     *,
     group_col: str = ATTACK_TYPE_COLUMN,
     max_rows: int = 0,
+    benign_rows: int = 0,
     seed: int = 42,
 ) -> tuple[pd.DataFrame, int]:
     """Deterministically cap rows per raw attack type (0 = no cap).
@@ -335,17 +357,60 @@ def cap_per_group(
     Capping per raw type keeps all 33 attacks represented; capping per class
     would let a single dominant sub-type (e.g. ``DDoS-SYN_Flood``) crowd out
     the rest of its family.
+
+    ``benign_rows`` caps ``BenignTraffic`` separately (0 = use ``max_rows``):
+    an unsupervised detector needs far more benign rows than any single attack
+    type, since benign is the only class it is trained on.
     """
-    if max_rows <= 0 or df.empty:
+    if df.empty or (max_rows <= 0 and benign_rows <= 0):
         return df, 0
     if group_col not in df.columns:
         group_col = CATEGORY_COLUMN
-    parts = [
-        group.sample(n=max_rows, random_state=seed) if len(group) > max_rows else group
-        for _, group in df.groupby(group_col, observed=True, sort=False)
-    ]
+
+    parts = []
+    for name, group in df.groupby(group_col, observed=True, sort=False):
+        limit = benign_rows if (benign_rows and name == BENIGN_LABEL) else max_rows
+        if limit and len(group) > limit:
+            group = group.sample(n=limit, random_state=seed)
+        parts.append(group)
     capped = pd.concat(parts).sample(frac=1.0, random_state=seed).reset_index(drop=True)
     return capped, len(df) - len(capped)
+
+
+def assign_split(
+    df: pd.DataFrame,
+    *,
+    group_col: str = ATTACK_TYPE_COLUMN,
+    val_frac: float = 0.1,
+    test_frac: float = 0.2,
+    seed: int = 42,
+) -> pd.DataFrame:
+    """Add a stratified ``split`` column (train/val/test), deterministic in seed.
+
+    Stratifying on the raw attack type keeps every one of the 33 behaviours in
+    every split, so a per-class metric in ``test`` is never measuring a class
+    the model has not seen. Groups smaller than three rows stay in ``train``.
+    """
+    if df.empty:
+        return df.assign(**{SPLIT_COLUMN: pd.Series(dtype=object)})
+    if group_col not in df.columns:
+        group_col = CATEGORY_COLUMN
+
+    split = np.full(len(df), "train", dtype=object)
+    for name, positions in df.groupby(group_col, observed=True, sort=False).indices.items():
+        n = len(positions)
+        if n < 3:
+            continue
+        n_test = max(1, round(n * test_frac))
+        n_val = max(1, round(n * val_frac))
+        if n_test + n_val > n - 1:
+            n_test = max(1, min(n_test, n - 2))
+            n_val = max(1, n - 1 - n_test)
+        rng = np.random.default_rng([seed, zlib.crc32(str(name).encode())])
+        order = rng.permutation(n)
+        split[positions[order[:n_test]]] = "test"
+        split[positions[order[n_test : n_test + n_val]]] = "val"
+    return df.assign(**{SPLIT_COLUMN: split})
 
 
 def constant_columns(df: pd.DataFrame, columns: list[str]) -> list[str]:

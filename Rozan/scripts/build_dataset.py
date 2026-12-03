@@ -6,13 +6,15 @@ detection carries compact hash indexes instead of holding every frame in RAM.
 
 Usage (from the repo root):
 
-    python -m scripts.build_dataset --src data/raw --out data/processed/ciciot2023.parquet
-    python -m scripts.build_dataset --src data/raw --rows 200000 --max-per-class 5000
+    python -m scripts.build_dataset --src data/raw --profile bench
+    python -m scripts.build_dataset --src data/raw --profile smoke
+    python -m scripts.build_dataset --src data/raw --profile full --no-split
     python -m scripts.build_dataset --src data/raw/hf --strict-schema
 
 Outputs:
     <out>              cleaned table (Parquet when pyarrow is present, else .csv.gz)
-    <stem>.card.json   data card: every dropped row/column/label, plus the feature list
+    <stem>.card.json   data card: every dropped row/column/label, the row budgets
+                       applied, and the train/val/test counts
 """
 from __future__ import annotations
 
@@ -26,7 +28,11 @@ import pandas as pd
 
 from detection.clean import (
     ATTACK_TYPE_COLUMN,
+    PROFILES,
+    SPLIT_COLUMN,
+    SPLIT_NAMES,
     CleanReport,
+    assign_split,
     cap_per_group,
     constant_columns,
     dedupe_frame,
@@ -62,10 +68,14 @@ def build(
     rows: int | None = None,
     chunk_size: int = 200_000,
     max_per_class: int = 0,
+    max_benign: int = 0,
     seed: int = 42,
     dedupe: bool = True,
     strict_schema: bool = False,
     drop_unknown_labels: bool = True,
+    split: bool = True,
+    val_frac: float = 0.1,
+    test_frac: float = 0.2,
 ) -> tuple[pd.DataFrame, CleanReport, dict[str, object]]:
     """Clean every CSV under ``src`` and return (frame, report, card)."""
     files = find_csvs(src)
@@ -116,9 +126,14 @@ def build(
         raise ValueError("No rows survived cleaning — check the label and feature columns")
 
     df = pd.concat(frames, ignore_index=True)
-    if max_per_class:
-        df, capped = cap_per_group(df, max_rows=max_per_class, seed=seed)
+    if max_per_class or max_benign:
+        df, capped = cap_per_group(
+            df, max_rows=max_per_class, benign_rows=max_benign, seed=seed
+        )
         report.dropped_by_cap = capped
+    if split:
+        df = assign_split(df, val_frac=val_frac, test_frac=test_frac, seed=seed)
+
     report.rows_out = len(df)
     report.label_after = {
         str(k): int(v) for k, v in df[CATEGORY_COLUMN].value_counts().items()
@@ -129,11 +144,30 @@ def build(
         "generated_at": datetime.now(UTC).isoformat(timespec="seconds"),
         "source": {"path": str(src), "files": [str(p) for p in files]},
         "seed": seed,
+        "budget": {
+            "max_per_class": max_per_class,
+            "max_benign": max_benign,
+            "cap_applied": bool(max_per_class or max_benign),
+        },
         "dedupe": dedupe,
-        "max_per_class": max_per_class,
+        "split": (
+            {
+                "stratified_by": ATTACK_TYPE_COLUMN,
+                "val_frac": val_frac,
+                "test_frac": test_frac,
+                "rows": (
+                    {k: int(v) for k, v in df[SPLIT_COLUMN].value_counts().items()}
+                    if SPLIT_COLUMN in df.columns
+                    else {}
+                ),
+            }
+            if split
+            else None
+        ),
         "columns": {
             "features": features,
-            "labels": [CATEGORY_COLUMN, BINARY_COLUMN, ATTACK_TYPE_COLUMN],
+            "labels": [CATEGORY_COLUMN, BINARY_COLUMN, ATTACK_TYPE_COLUMN]
+            + ([SPLIT_COLUMN] if split else []),
             "canonical_feature_count": len(FEATURE_COLUMNS),
             "constant_features": constant,
         },
@@ -166,7 +200,12 @@ def print_summary(df: pd.DataFrame, report: CleanReport, card: dict) -> None:
     print(f"  duplicates     {report.dropped_duplicates:,}")
     print(f"  ambiguous      {report.ambiguous_flows:,}  (same flow, different label)")
     if report.dropped_by_cap:
-        print(f"  capped         {report.dropped_by_cap:,}")
+        budget = card["budget"]
+        print(
+            f"  capped         {report.dropped_by_cap:,}"
+            f"  (per type {budget['max_per_class']:,},"
+            f" benign {budget['max_benign']:,})"
+        )
     print(f"features         {len(report.features_present)}/{len(FEATURE_COLUMNS)}")
     if report.features_missing:
         print(f"  MISSING        {', '.join(report.features_missing)}")
@@ -181,6 +220,14 @@ def print_summary(df: pd.DataFrame, report: CleanReport, card: dict) -> None:
         share = 100 * count / max(len(df), 1)
         print(f"  {name:<12} {count:>9,}  {share:5.2f}%")
 
+    if SPLIT_COLUMN in df.columns:
+        counts = df[SPLIT_COLUMN].value_counts()
+        total = max(len(df), 1)
+        print("\nsplit (stratified by attack type):")
+        for name in SPLIT_NAMES:
+            n = int(counts.get(name, 0))
+            print(f"  {name:<12} {n:>9,}  {100 * n / total:5.2f}%")
+
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
@@ -189,13 +236,28 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--rows", type=int, default=None, help="stop after N raw rows")
     parser.add_argument("--chunk-size", type=int, default=200_000)
     parser.add_argument(
+        "--profile",
+        choices=sorted(PROFILES),
+        default="full",
+        help="row budget: smoke (~10k), bench (~200k) or full (no cap)",
+    )
+    parser.add_argument(
         "--max-per-class",
         type=int,
-        default=0,
-        help="cap rows per raw attack type (0 = keep all)",
+        default=None,
+        help="override the profile: cap rows per raw attack type (0 = keep all)",
+    )
+    parser.add_argument(
+        "--max-benign",
+        type=int,
+        default=None,
+        help="override the profile: cap benign rows separately",
     )
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--no-dedupe", action="store_true", help="keep duplicate flows")
+    parser.add_argument("--no-split", action="store_true", help="omit train/val/test")
+    parser.add_argument("--val-frac", type=float, default=0.1)
+    parser.add_argument("--test-frac", type=float, default=0.2)
     parser.add_argument(
         "--strict-schema",
         action="store_true",
@@ -211,21 +273,31 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
+    profile = PROFILES[args.profile]
+    max_per_class = (
+        profile["max_per_class"] if args.max_per_class is None else args.max_per_class
+    )
+    max_benign = profile["max_benign"] if args.max_benign is None else args.max_benign
     try:
         df, report, card = build(
             args.src,
             rows=args.rows,
             chunk_size=args.chunk_size,
-            max_per_class=args.max_per_class,
+            max_per_class=max_per_class,
+            max_benign=max_benign,
             seed=args.seed,
             dedupe=not args.no_dedupe,
             strict_schema=args.strict_schema,
             drop_unknown_labels=not args.keep_unknown,
+            split=not args.no_split,
+            val_frac=args.val_frac,
+            test_frac=args.test_frac,
         )
     except (FileNotFoundError, ValueError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
 
+    card["profile"] = args.profile
     written = write_output(df, args.out)
     card_path = written.parent / f"{written.name.split('.')[0]}.card.json"
     card_path.write_text(json.dumps(card, indent=2, ensure_ascii=False), encoding="utf-8")

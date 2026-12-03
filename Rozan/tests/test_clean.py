@@ -11,8 +11,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from detection.clean import (
     ATTACK_TYPE_COLUMN,
+    PROFILES,
+    SPLIT_COLUMN,
+    SPLIT_NAMES,
     UNKNOWN_CATEGORY,
     CleanReport,
+    assign_split,
     cap_per_group,
     constant_columns,
     dedupe_frame,
@@ -212,6 +216,92 @@ def test_cap_noop_when_zero():
     assert dropped == 0
 
 
+def _tabular_frame():
+    """Benign plus two attack types, with very different counts."""
+    return pd.DataFrame({
+        ATTACK_TYPE_COLUMN: ["BenignTraffic"] * 10
+        + ["DDoS-SYN_Flood"] * 10
+        + ["DoS-TCP_Flood"] * 4,
+        CATEGORY_COLUMN: ["BenignTraffic"] * 10 + ["DDoS"] * 10 + ["DoS"] * 4,
+    })
+
+
+def test_benign_is_capped_by_its_own_budget():
+    """Benign needs more rows than any single attack type."""
+    capped, dropped = cap_per_group(
+        _tabular_frame(), max_rows=2, benign_rows=5, seed=1
+    )
+    assert capped[ATTACK_TYPE_COLUMN].value_counts().to_dict() == {
+        "BenignTraffic": 5,
+        "DDoS-SYN_Flood": 2,
+        "DoS-TCP_Flood": 2,
+    }
+    assert dropped == 15
+
+
+def test_benign_budget_falls_back_to_per_type_budget():
+    capped, _ = cap_per_group(_tabular_frame(), max_rows=3, benign_rows=0, seed=1)
+    assert capped[ATTACK_TYPE_COLUMN].value_counts().to_dict() == {
+        "BenignTraffic": 3,
+        "DDoS-SYN_Flood": 3,
+        "DoS-TCP_Flood": 3,
+    }
+
+
+def test_profiles_are_ordered_smoke_bench_full():
+    assert PROFILES["smoke"]["max_per_class"] < PROFILES["bench"]["max_per_class"]
+    assert PROFILES["smoke"]["max_benign"] < PROFILES["bench"]["max_benign"]
+    assert PROFILES["full"] == {"max_per_class": 0, "max_benign": 0}
+    assert PROFILES["bench"]["max_benign"] > PROFILES["bench"]["max_per_class"]
+
+
+# --- stratified split -------------------------------------------------------
+
+
+def test_assign_split_is_stratified_and_complete():
+    df = pd.DataFrame({
+        ATTACK_TYPE_COLUMN: ["A"] * 100 + ["B"] * 20,
+        CATEGORY_COLUMN: ["DDoS"] * 100 + ["DoS"] * 20,
+    })
+    out = assign_split(df, val_frac=0.1, test_frac=0.2, seed=7)
+    assert len(out) == 120
+    assert set(out[SPLIT_COLUMN]) <= set(SPLIT_NAMES)
+    counts = out.groupby([ATTACK_TYPE_COLUMN, SPLIT_COLUMN], observed=True).size()
+    assert counts[("A", "test")] == 20
+    assert counts[("A", "val")] == 10
+    assert counts[("B", "test")] == 4
+    assert counts[("B", "val")] == 2
+
+
+def test_assign_split_is_deterministic_in_seed():
+    df = pd.DataFrame({ATTACK_TYPE_COLUMN: ["A"] * 50, CATEGORY_COLUMN: ["DDoS"] * 50})
+    a = assign_split(df, seed=1)[SPLIT_COLUMN].tolist()
+    b = assign_split(df, seed=1)[SPLIT_COLUMN].tolist()
+    c = assign_split(df, seed=2)[SPLIT_COLUMN].tolist()
+    assert a == b
+    assert a != c
+
+
+def test_assign_split_keeps_tiny_groups_in_train():
+    df = pd.DataFrame({
+        ATTACK_TYPE_COLUMN: ["rare", "rare"],
+        CATEGORY_COLUMN: ["BruteForce", "BruteForce"],
+    })
+    out = assign_split(df, seed=1)
+    assert out[SPLIT_COLUMN].tolist() == ["train", "train"]
+
+
+def test_assign_split_leaves_no_group_only_in_test():
+    """Every attack type must be visible to the trainer as well."""
+    df = pd.DataFrame({
+        ATTACK_TYPE_COLUMN: ["A"] * 5 + ["B"] * 5,
+        CATEGORY_COLUMN: ["DDoS"] * 5 + ["DoS"] * 5,
+    })
+    out = assign_split(df, seed=3)
+    for name in ("A", "B"):
+        assert "train" in set(out.loc[out[ATTACK_TYPE_COLUMN] == name, SPLIT_COLUMN])
+
+
 def test_constant_columns_detected():
     df = pd.DataFrame({"a": [1, 1, 1], "b": [1, 2, 3]})
     assert constant_columns(df, ["a", "b"]) == ["a"]
@@ -264,7 +354,7 @@ def test_cli_main_writes_gzip_fallback_when_parquet_unavailable(tmp_path, capsys
     assert payload["cleaning"]["rows"]["in"] == 5
     assert payload["cleaning"]["rows"]["out"] == 3
     assert payload["cleaning"]["rows"]["dropped_by_cap"] == 2
-    assert payload["max_per_class"] == 2
+    assert payload["budget"]["max_per_class"] == 2
     assert "class distribution" in capsys.readouterr().out
 
 
@@ -272,6 +362,41 @@ def test_cli_reports_missing_source(tmp_path, capsys):
     code = build_dataset.main(["--src", str(tmp_path / "nope")])
     assert code == 1
     assert "error:" in capsys.readouterr().err
+
+
+def test_cli_profile_budget_and_split_are_recorded(tmp_path):
+    src = tmp_path / "raw"
+    src.mkdir()
+    flood = pd.DataFrame([
+        {
+            "flow_duration": float(i + 1),
+            "Header_Length": 80.0,
+            "Rate": 1000.0 + i,
+            "Srate": 500.0 + i,
+            "IAT": 1e8 + i,
+            "label": "DDoS-SYN_Flood",
+        }
+        for i in range(30)
+    ])
+    pd.concat([official_frame(1), flood], ignore_index=True).to_csv(
+        src / "a.csv", index=False
+    )
+    out = tmp_path / "clean.csv.gz"
+    code = build_dataset.main([
+        "--src", str(src), "--out", str(out), "--profile", "smoke",
+    ])
+    assert code == 0
+    card = json.loads((tmp_path / "clean.card.json").read_text(encoding="utf-8"))
+    assert card["profile"] == "smoke"
+    assert card["budget"] == {
+        "max_per_class": PROFILES["smoke"]["max_per_class"],
+        "max_benign": PROFILES["smoke"]["max_benign"],
+        "cap_applied": True,
+    }
+    assert card["split"]["stratified_by"] == ATTACK_TYPE_COLUMN
+    assert sum(card["split"]["rows"].values()) == card["cleaning"]["rows"]["out"]
+    df = pd.read_csv(out)
+    assert SPLIT_COLUMN in df.columns
 
 
 def test_build_rejects_empty_result(tmp_path):

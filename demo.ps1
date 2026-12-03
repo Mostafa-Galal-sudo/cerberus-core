@@ -54,8 +54,11 @@ function Start-LiveProc {
     $out = Join-Path $env:TEMP "cerberus_live_${Name}.out.log"
     $err = Join-Path $env:TEMP "cerberus_live_${Name}.err.log"
     Remove-Item $out, $err -Force -ErrorAction SilentlyContinue
+    # -u keeps child stdout unbuffered so readiness lines reach the log files
+    # immediately (a block-buffered worker hides "[worker] ready" and the
+    # launcher times out even though the process is healthy).
     $proc = Start-Process -FilePath $Venv -PassThru -WindowStyle Hidden `
-        -WorkingDirectory $Root -ArgumentList $PythonArgs `
+        -WorkingDirectory $Root -ArgumentList (@('-u') + $PythonArgs) `
         -RedirectStandardOutput $out -RedirectStandardError $err
     $entry = [pscustomobject]@{ Name = $Name; Proc = $proc; Out = $out; Err = $err }
     $script:liveProcs += $entry

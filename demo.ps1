@@ -10,7 +10,9 @@ param(
     [switch]$Capture,
     [int]$CaptureSeconds = 0,
     [switch]$ProtocolIngest,
-    [int]$ProtocolBaselineWindows = 6
+    [int]$ProtocolBaselineWindows = 6,
+    [switch]$SecurityControls,
+    [switch]$Adaptive
 )
 
 # ============================================================
@@ -20,6 +22,8 @@ param(
 #       .\demo.ps1 -Live -ConcurrentInjectors 5 -> E2 concurrent attacks
 #       .\demo.ps1 -Live -Capture            -> E6 lab-only pcap + dashboard reads it
 #       .\demo.ps1 -Live -ProtocolIngest     -> E4 HTTP/CoAP/DNS labelled telemetry + detectors
+#       .\demo.ps1 -Live -SecurityControls   -> E5 mTLS MQTT + HTTP guard + modelled CoAP PSK
+#       .\demo.ps1 -Live -Adaptive          -> E7 attacker rotates technique on the same chain
 #  Works in fallback mode (no API keys needed).
 # ============================================================
 
@@ -81,10 +85,21 @@ function Wait-LogLine {
     return $false
 }
 
+function Stop-ProcessTree {
+    param([int]$ProcessId)
+    # The venv launcher can re-exec itself, leaving the real worker as a child.
+    # Kill depth-first so no orphan keeps writing to the DB or the broker.
+    $children = @(Get-CimInstance Win32_Process -Filter "ParentProcessId=$ProcessId" -ErrorAction SilentlyContinue)
+    foreach ($child in $children) {
+        Stop-ProcessTree -ProcessId ([int]$child.ProcessId)
+    }
+    Stop-Process -Id $ProcessId -Force -ErrorAction SilentlyContinue
+}
+
 function Stop-LiveProcs {
     foreach ($entry in $script:liveProcs) {
         if ($entry.Proc -and -not $entry.Proc.HasExited) {
-            Stop-Process -Id $entry.Proc.Id -Force -ErrorAction SilentlyContinue
+            Stop-ProcessTree -ProcessId $entry.Proc.Id
         }
     }
 }
@@ -105,6 +120,18 @@ if ($Capture -and $CaptureSeconds -le 0) {
 }
 if ($ProtocolIngest -and -not $Live) {
     Write-Error "-ProtocolIngest requires -Live (E4 events belong to a fresh live lab DB)"
+    exit 1
+}
+if ($SecurityControls -and -not $Live) {
+    Write-Error "-SecurityControls requires -Live (E5 evidence belongs to a fresh live lab DB)"
+    exit 1
+}
+if ($Adaptive -and -not $Live) {
+    Write-Error "-Adaptive requires -Live (E7 needs a live incident chain)"
+    exit 1
+}
+if ($Adaptive -and $ConcurrentInjectors -gt 1) {
+    Write-Error "-Adaptive is a single-chain run; leave -ConcurrentInjectors at 1"
     exit 1
 }
 if (-not (Test-Path $Venv)) {
@@ -130,6 +157,16 @@ if ($Live) {
         exit 1
     }
     Write-Ok "Mosquitto broker reachable at ${BrokerHost}:${BrokerPort}"
+    # Leftover children from a killed run keep writing to their own DB and still
+    # consume the broker. PID-scoped MQTT client IDs stop them stealing this run's
+    # traffic, but they should not linger at all.
+    $staleLive = @(Get-CimInstance Win32_Process -Filter "Name LIKE 'python%'" -ErrorAction SilentlyContinue |
+        Where-Object { $_.CommandLine -and $_.CommandLine -like "*$Root*" -and $_.CommandLine -like '*src.live.*' })
+    foreach ($stale in $staleLive) {
+        Write-Warn "Stopping leftover live-stack process (PID $($stale.ProcessId)) from an earlier run"
+        Stop-ProcessTree -ProcessId ([int]$stale.ProcessId)
+    }
+    if ($staleLive.Count -gt 0) { Start-Sleep 1 }
     Write-Ok "Fresh live DB: $DB"
 }
 
@@ -174,7 +211,12 @@ if ($Live) {
     if ($seedText -match 'published=(\d+)') { $expectedBaseline = [int]$Matches[1] }
     $baseline = 0
     for ($i = 0; $i -lt 15; $i++) {
-        $baseline = [int](& $Venv -c "import sqlite3,sys; print(sqlite3.connect(sys.argv[1]).execute('select count(*) from mqtt_events').fetchone()[0])" $DB)
+        # The reader is a native process; keep its stderr from tripping Stop.
+        $savedEap = $ErrorActionPreference
+        $ErrorActionPreference = 'Continue'
+        $baselineText = (& $Venv -c "import sqlite3,sys; print(sqlite3.connect(sys.argv[1]).execute('select count(*) from mqtt_events').fetchone()[0])" $DB 2>$null | Select-Object -Last 1)
+        $ErrorActionPreference = $savedEap
+        try { $baseline = [int]$baselineText } catch { $baseline = 0 }
         if ($baseline -ge $expectedBaseline -and $expectedBaseline -gt 0) { break }
         Start-Sleep 1
     }
@@ -195,10 +237,29 @@ if ($Live) {
         '--cooldown', "$LiveCooldown"
     )
     if ($ConcurrentInjectors -gt 1) { $workerArgs += '--fanout' }
+    if ($Adaptive) { $workerArgs += '--fanout' }
     $worker = Start-LiveProc -Name worker -PythonArgs $workerArgs
     if (-not (Wait-LogLine $worker.Out '[worker] ready' 'worker' -Timeout 60)) { Stop-LiveProcs; exit 1 }
     if ($ConcurrentInjectors -gt 1) { Write-Ok "Detection worker ready (correlation fan-out enabled)" }
     else { Write-Ok "Detection worker ready" }
+
+    if ($SecurityControls) {
+        Write-Step "Running E5 protocol security controls (mTLS MQTT, HTTP guard, modelled CoAP PSK)"
+        $secLog = Join-Path $Root 'data\lab\e5_security_controls.log'
+        # Native stderr lines (e.g. OpenSSL progress) must not trip $ErrorActionPreference.
+        $savedEap = $ErrorActionPreference
+        $ErrorActionPreference = 'Continue'
+        $secOut = & $Venv -m src.security.controls --db $DB 2>&1
+        $ErrorActionPreference = $savedEap
+        $secText = ($secOut | Out-String)
+        Set-Content -Path $secLog -Value $secText -Encoding utf8
+        $secLine = ($secOut | Select-String -Pattern '^\[security\]' | Select-Object -Last 1)
+        if ($secLine) { Write-Ok $secLine.Line } else { Write-Warn "E5 produced no summary line; see $secLog" }
+        if ($LASTEXITCODE -ne 0) {
+            Write-Error "E5 security controls failed a gate; see $secLog"
+            Stop-LiveProcs; exit 1
+        }
+    }
 
     if ($ProtocolIngest) {
         Write-Step "Starting E4 labelled HTTP/CoAP/DNS ingestion and detectors"
@@ -219,7 +280,17 @@ if ($Live) {
         $attackInterval = 30
     }
     Write-Step "Starting policy-bounded anomaly injector(s) (every $attackInterval s)"
-    if ($ConcurrentInjectors -eq 1) {
+    if ($Adaptive) {
+        $inj = Start-LiveProc -Name injector_adaptive -PythonArgs @(
+            '-m', 'src.live.injector', '--db', $DB, '--host', $BrokerHost,
+            '--port', "$BrokerPort", '--interval', "$attackInterval", '--count', "$LiveAttackCount",
+            '--injector-id', 'e7-inj-1', '--scenario', 'flood', '--target', 'esp32_temp_01',
+            '--topic', 'lab/room1/climate', '--run-tag', 'E7', '--adaptive',
+            '--chain-id', 'E7-chain-esp32_temp_01'
+        )
+        if (-not (Wait-LogLine $inj.Out '[injector] ready' 'injector_adaptive')) { Stop-LiveProcs; exit 1 }
+        Write-Ok "E7 adaptive injector running: flood -> rotates on isolation, same chain"
+    } elseif ($ConcurrentInjectors -eq 1) {
         $inj = Start-LiveProc -Name injector -PythonArgs @(
             '-m', 'src.live.injector', '--db', $DB, '--host', $BrokerHost,
             '--port', "$BrokerPort", '--interval', "$attackInterval", '--count', "$LiveAttackCount"
@@ -387,9 +458,13 @@ try {
         exit 1
     }
     $runMode = if (-not $Live) { "C3 closed-loop demo" }
+    elseif ($Adaptive -and $SecurityControls) { "E7 adaptive chain + E5 controls" }
+    elseif ($Adaptive) { "E7 adaptive chain" }
     elseif ($ConcurrentInjectors -gt 1 -and $ProtocolIngest) { "E2 concurrent simulated SOC + E4 protocols" }
     elseif ($ConcurrentInjectors -gt 1) { "E2 concurrent simulated SOC" }
+    elseif ($ProtocolIngest -and $SecurityControls) { "E1 live simulated SOC + E4 protocols + E5 controls" }
     elseif ($ProtocolIngest) { "E1 live simulated SOC + E4 protocols" }
+    elseif ($SecurityControls) { "E1 live simulated SOC + E5 controls" }
     else { "E1 live simulated SOC" }
     Write-Ok "Dashboard live ($runMode) -- total_events=$($health.total_events)  open_incidents=$($health.open_incidents)"
     Write-Ok "Release token (X-Cerberus-Token): $Token"
@@ -431,7 +506,7 @@ try {
             # cooldown window to close the last correlated incident chains.
             foreach ($entry in @($script:liveProcs | Where-Object { $_.Name -like 'injector_*' })) {
                 if ($entry.Proc -and -not $entry.Proc.HasExited) {
-                    Stop-Process -Id $entry.Proc.Id -Force -ErrorAction SilentlyContinue
+                    Stop-ProcessTree -ProcessId $entry.Proc.Id
                 }
             }
             Start-Sleep -Seconds ([Math]::Min(60, $LiveCooldown + ($LiveWorkerInterval * 2)))
@@ -448,10 +523,7 @@ try {
         while (-not $captureEntry.Proc.HasExited -and (Get-Date) -lt $deadline) { Start-Sleep 2 }
         if (-not $captureEntry.Proc.HasExited) {
             Write-Warn "Capture did not exit within ${timeout}s; stopping capture process tree"
-            Get-CimInstance Win32_Process |
-                Where-Object { $_.ParentProcessId -eq $captureEntry.Proc.Id } |
-                ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
-            Stop-Process -Id $captureEntry.Proc.Id -Force -ErrorAction SilentlyContinue
+            Stop-ProcessTree -ProcessId $captureEntry.Proc.Id
         }
         Get-Content $captureEntry.Out -Tail 3 | ForEach-Object { Write-Host "  $_" -ForegroundColor Yellow }
         Write-Ok "Capture artifacts: $capturePcap ; $($capturePcap -replace '\.pcap$', '.meta.md')"
@@ -459,17 +531,12 @@ try {
 } finally {
     if ($dashProc) {
         try {
-            Get-CimInstance Win32_Process |
-                Where-Object { $_.ParentProcessId -eq $dashProc.Id } |
-                ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
-            Stop-Process -Id $dashProc.Id -Force -ErrorAction SilentlyContinue
+            Stop-ProcessTree -ProcessId $dashProc.Id
         } catch {
         }
     }
     if ($captureEntry -and -not $captureEntry.Proc.HasExited) {
-        Get-CimInstance Win32_Process |
-            Where-Object { $_.ParentProcessId -eq $captureEntry.Proc.Id } |
-            ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+        Stop-ProcessTree -ProcessId $captureEntry.Proc.Id
     }
     Stop-LiveProcs
     if ($Live) {

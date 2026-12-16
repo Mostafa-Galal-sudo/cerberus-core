@@ -109,7 +109,9 @@ no physical ESP32, RF, CSI, or SDR measurement is implied.
 - `-StopAfterSeconds` is only a supervised stop mechanism used for verification; the normal documented run is operator-stopped `.\demo.ps1 -Live`.
 - No GROQ/DEEPSEEK keys were present, so no live-provider or A/B result is claimed.
 - No physical device, RF, CSI, PHY fingerprint, or SDR measurement was performed.
-- E3 provider adapter, E4 multi-protocol ingestion, E5 protocol controls, E6 capture, and E7 adaptation remain unimplemented.
+- At the time of the E1 run, the E3 provider adapter, E4 multi-protocol ingestion, E5 protocol
+  controls, E6 capture, and E7 adaptation were not implemented; their later evidence is in the
+  sections below.
 
 ## Checkpoint 3-Extended — E2 Concurrent Attacks — ✅ IMPLEMENTED 27 Nov
 
@@ -252,3 +254,65 @@ test, seeded RNG in the climate-dropout test). Final full suite after all fixes:
 Still not claimed: hosted-provider keyed calls, two-provider hosted A/B, any physical RF/CSI/SDR
 measurement, and any attack outside the isolated lab. The dashboard release token is redacted from
 benchmark logs before they are written to disk.
+
+## Checkpoint 3-Extended — E5 Protocol Security Controls — ✅ IMPLEMENTED
+
+Additive to E1, E2, E3, E4, and E6: no earlier MQTT row, detector, incident, or benchmark result was
+rewritten. `-SecurityControls` requires `-Live`; plain `.\demo.ps1` and `.\demo.ps1 -Live` are
+unchanged. All traffic is loopback-only.
+
+| Item | Result | Evidence |
+|------|--------|----------|
+| MQTT TLS/mTLS listener | A second Mosquitto instance is generated on `127.0.0.1:8883` with `require_certificate true`, `use_identity_as_username true`, and a per-device ACL. The 1883 service is not used or modified; a gate asserts the generated config never mentions 1883. | `src/security/mqtt_tls.py`; `tests/test_security_controls.py::test_mqtt_tls_scenarios_when_tooling_present` |
+| Lab certificates | CA, server, per-device client, and read-only observer certificates are generated locally under `data/lab/certs` (git-ignored) with the installed OpenSSL tooling. | `src/security/certs.py` |
+| MQTT attack scenarios | Eight scenarios: authorized publish delivered, cross-device publish blocked, client-id impersonation blocked, `$SYS` publish blocked, retained poison blocked, no-certificate rejected, plaintext rejected, legacy listener untouched. Outcomes are observed by an independent TLS observer, not the attacker's ack. | live run `data/lab/live_traffic_20261204_042933.db`: `mqtt_port=8883`, `mqtt_scenarios=8`, zero failures |
+| HTTP ingest guard | Loopback-only endpoint with bearer token and a sliding-window rate limit. Missing/wrong token `401`, malformed JSON `400`, unknown device `403`, burst `429` with `Retry-After`; only the four accepted requests become telemetry (`scenario='e5_http_ingest'`). | live DB: 4 `http_ingest` allowed rows, 5 non-telemetry rejections; `http_rejections_not_persisted_as_telemetry` gate |
+| CoAP PSK | Modelled HMAC PSK with counter replay window; every result carries `on_wire_dtls=False`. No on-wire DTLS is claimed. | `src/security/coap_psk.py`; `coap_labelled_modelled_not_dtls` gate |
+| Paired decisions | Every E5 denial is paired with a `defense/log_alert` `PolicyGate` verdict in `security_events`; `unpaired_denials=0`. | live DB: 22 events — mqtt_tls_mtls 3 denied, mqtt_acl 1 allowed + 4 denied, http 4 allowed + 2 denied + 1 rate-limited + 2 rejected, coap 1 allowed + 4 rejected |
+| No privileged action | E5 never isolates. The gate requires every isolation created during the control window to be linked to a defense incident; E5 creates no incidents. | live run: `no_privileged_action_executed` passed with 12 defense-owned isolation rows in the DB |
+| Live E5 run | `.\demo.ps1 -Live -SecurityControls -Adaptive -StopAfterSeconds 150 ...` completed with all control gates green. | `[security] gates 23/23 passed; events=22; mqtt_port=8883; mqtt_scenarios=8; failed=-` |
+
+## Checkpoint 3-Extended — E7 Adversarial Adaptation — ✅ IMPLEMENTED
+
+Additive to E1–E6. `-Adaptive` is opt-in, requires `-Live`, and is restricted to one chain
+(`-ConcurrentInjectors` must stay 1). Rotation is deterministic; no model or network dependency is
+involved.
+
+| Item | Result | Evidence |
+|------|--------|----------|
+| Rotation logic | Fixed order `flood -> bloat -> rogue -> flood` on the same target, topic, correlation chain, and rate-limit bucket, triggered by an active victim isolation. | `src/live/adaptive.py`; `tests/test_adaptive_e7.py` |
+| PolicyGate path | Every switch is authorised through `PolicyGate` (actor `attack`) before the next technique is injected; the verdict is stored with the adaptation row. | live DB: 10/10 `policy_verdict=ALLOW`, `outcome=reopened` |
+| Same-chain reopen | The worker reopens an incident on the same correlation chain when the chain's adaptation sequence increases, recording `-adapt<n>` in the detection reference. | live DB incidents: base `live-fanout-E7-chain-esp32_temp_01-...`, then `-adapt1` … `-adapt10`, all `mitigated` |
+| Dashboard read-back | `/api/adaptation` plus `overview.adaptation` and `health.adaptation_events`. | `src/dashboard/app.py`; `tests/test_adaptive_e7.py` |
+| Live E7 run | 10 deterministic switches in one run, chain `E7-chain-esp32_temp_01`, sequences 1–10, no gap in the rotation order. | `data/lab/live_traffic_20261204_042933.db`: `adaptation_events=10`; `PRAGMA integrity_check=ok`; `mqtt_events=131`, `incidents=15`, `policy_audit=96` |
+
+### Observed failures fixed during E5/E7
+
+1. The first E5 gate implementation compared isolation row counts before/after its own run window.
+   In live mode the defense worker can isolate concurrently, so a legitimate defense isolation failed
+   the gate (`22/23`, `failed=no_privileged_action_executed`). The gate now requires every new
+   isolation to be linked to a defense incident; E5 creates no incidents, so it cannot own one.
+   Regression test:
+   `tests/test_security_controls.py::test_concurrent_defense_isolation_does_not_fail_the_e5_gate`.
+2. The live-stack MQTT clients used fixed client IDs. Two leftover subscriber processes from earlier
+   killed runs kept reconnecting to the same broker session and consumed the messages meant for a
+   new run; this made `tests/test_live_pipeline.py` report `3 >= 12` rows. Subscriber, seed publisher,
+   continuous publisher, and injector client IDs are now PID-scoped, so a stale process cannot steal a
+   new run's session. Regression test:
+   `tests/test_live_pipeline.py::test_live_client_ids_are_pid_scoped`. Observed before the fix:
+   22 orphan live-stack processes on the shared broker; after a clean run: 0 leftovers.
+3. `Stop-LiveProcs` killed only the process returned by `Start-Process`. The venv launcher re-execs
+   itself on this machine, so the real worker survived as a child. The launcher now walks the process
+   tree depth-first, and `-Live` preflight stops any leftover `src.live.*` process from an earlier run.
+
+### E5/E7 limits / not claimed
+
+- CoAP PSK is modelled, not an on-wire DTLS session (`on_wire_dtls=False` everywhere).
+- The MQTT control is a local Mosquitto listener with lab-generated certificates; no public CA,
+  external broker, or real device certificate is involved.
+- E7 is a deterministic technique rotation, not model-driven adversarial planning. It is a single
+  chain by design; a rotate can happen while the victim is already isolated.
+- An adaptation reopen requires new telemetry after the sequence increments. Detection windows
+  without an attack correlation still appear as `unattributed:<device>` incidents and are not counted
+  as E7 chain evidence.
+- No hosted LLM key, physical device, RF/CSI/SDR measurement, or out-of-lab target is involved.

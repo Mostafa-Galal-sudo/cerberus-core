@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import threading
 import time
 from datetime import datetime, timedelta, timezone
@@ -96,6 +97,7 @@ def build_client(
     *,
     topic: str = TOPIC,
     on_saved: Callable[[dict[str, Any]], None] | None = None,
+    client_id: str | None = None,
 ) -> tuple[mqtt.Client, Any]:
     conn = db.open_db(db_path)
 
@@ -120,7 +122,13 @@ def build_client(
         if on_saved is not None:
             on_saved(event)
 
-    client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id="cerberus_subscriber_live")
+    # A fixed client ID lets a leftover subscriber from an earlier run steal this
+    # run's messages (the broker keeps only one session per ID). PID-scope it so
+    # two stacks can never share a session.
+    client = mqtt.Client(
+        mqtt.CallbackAPIVersion.VERSION2,
+        client_id=client_id or f"cerberus_subscriber_live_{os.getpid()}",
+    )
     client.on_connect = on_connect
     client.on_subscribe = on_subscribe
     client.on_message = on_message

@@ -11,6 +11,7 @@ IDs carried in both the MQTT payload and the audit context.
 from __future__ import annotations
 
 import argparse
+import os
 import re
 import threading
 import time
@@ -21,6 +22,8 @@ import paho.mqtt.client as mqtt
 from src.policy import PolicyGate
 from src.simulator import anomalies
 from src.storage import db
+
+from . import adaptive as adaptive_mod
 
 HOST = "127.0.0.1"
 PORT = 1883
@@ -62,6 +65,15 @@ def utc_log(message: str) -> None:
     print(f"[{db.utc_now()}] {message}", flush=True)
 
 
+def _is_isolated(conn, device_id: str) -> bool:
+    row = conn.execute(
+        "SELECT 1 FROM isolations WHERE device_id = ? AND status = 'active' "
+        "AND (expires_utc IS NULL OR expires_utc > ?) LIMIT 1",
+        (device_id, db.utc_now()),
+    ).fetchone()
+    return row is not None
+
+
 def run_injector(
     db_path: str,
     *,
@@ -76,13 +88,21 @@ def run_injector(
     target: str | None = None,
     topic: str | None = None,
     run_tag: str = "E2",
+    adaptive: bool = False,
+    chain_id: str | None = None,
 ) -> None:
     dedicated = scenario is not None
     if dedicated and (scenario not in anomalies.SCENARIOS):
         raise ValueError(f"unknown scenario {scenario!r}")
+    if adaptive and not dedicated:
+        raise ValueError("adaptive mode needs a dedicated scenario injector")
 
-    client_id = client_id_for(injector_id) if dedicated else "cerberus_injector_live"
+    # PID-scoped so a leftover injector from an earlier run cannot share (and
+    # then steal) this run's broker session.
+    base_id = client_id_for(injector_id) if dedicated else "cerberus_injector_live"
+    client_id = f"{base_id}_{os.getpid()}"
     scenarios_to_run = (scenario,) if dedicated else scenarios
+    chain = chain_id or f"{run_tag}-{injector_id}-chain"
 
     conn = db.open_db(db_path)
     gate = PolicyGate(conn=conn)
@@ -91,13 +111,19 @@ def run_injector(
     client.loop_start()
     utc_log(
         f"[injector] ready: injector_id={injector_id} client_id={client_id} "
-        f"scenarios={','.join(scenarios_to_run)} interval={interval}s count={count}"
+        f"scenarios={','.join(scenarios_to_run)} interval={interval}s count={count} "
+        f"adaptive={adaptive} chain={chain if adaptive else '-'}"
     )
 
     index = 0
+    pending_scenario: str | None = None
     try:
         while stop_event is None or not stop_event.is_set():
-            name = scenarios_to_run[index % len(scenarios_to_run)]
+            if dedicated:
+                name = pending_scenario or scenario
+            else:
+                name = pending_scenario or scenarios_to_run[index % len(scenarios_to_run)]
+            pending_scenario = None
             action, default_target, default_topic = anomalies.SCENARIO_ACTIONS[name]
             attack_target = target or default_target
             attack_topic = topic or default_topic
@@ -107,18 +133,22 @@ def run_injector(
             else:
                 # Preserve the E1 evidence identifiers exactly.
                 attack_id = f"E1-{name}-{index:04d}"
+            correlation_id = chain if adaptive else attack_id
 
             context = {
                 "topic": attack_topic,
                 "mode": "live_mqtt",
                 "attack_id": attack_id,
-                "correlation_id": attack_id,
+                "correlation_id": correlation_id,
                 "injector_id": injector_id,
             }
             if dedicated:
                 # Distinct rate-limit bucket per concurrent injector; audit actor
                 # stays 'attack' so the existing allowlist remains authoritative.
                 context["rate_key"] = f"injector:{injector_id}"
+            if adaptive:
+                context["chain"] = chain
+                context["adaptive"] = True
 
             try:
                 decision = gate.require("attack", action, attack_target, context=context)
@@ -126,7 +156,7 @@ def run_injector(
                     "decision": decision,
                     "count": count,
                     "interval": 0.0,
-                    "extra": {"correlation_id": attack_id, "injector_id": injector_id},
+                    "extra": {"correlation_id": correlation_id, "injector_id": injector_id},
                 }
                 if dedicated:
                     # The helper validates the decision against its own device_id,
@@ -135,16 +165,40 @@ def run_injector(
                     helpers["topic"] = attack_topic
                 injected = anomalies.SCENARIOS[name](client, None, **helpers)
                 utc_log(
-                    f"[injector] attack_id={attack_id} correlation_id={attack_id} "
+                    f"[injector] attack_id={attack_id} correlation_id={correlation_id} "
                     f"injector_id={injector_id} scenario={name} target={attack_target} "
                     f"injected={injected} verdict={'ALLOW' if decision.allowed else 'DENY'}"
                 )
             except Exception as exc:
                 utc_log(
-                    f"[injector] attack_id={attack_id} correlation_id={attack_id} "
+                    f"[injector] attack_id={attack_id} correlation_id={correlation_id} "
                     f"injector_id={injector_id} scenario={name} ERROR={exc}"
                 )
             index += 1
+
+            if adaptive and _is_isolated(conn, attack_target):
+                new_name = adaptive_mod.next_scenario(name)
+                try:
+                    record = adaptive_mod.record_adaptation(
+                        conn,
+                        gate,
+                        correlation_id=chain,
+                        injector_id=injector_id,
+                        device_id=attack_target,
+                        previous_scenario=name,
+                        new_scenario=new_name,
+                        trigger="victim_isolated",
+                        topic=attack_topic,
+                    )
+                    utc_log(
+                        f"[injector] adaptation chain={chain} injector_id={injector_id} "
+                        f"from={name} to={new_name} seq={record['id']} "
+                        f"verdict={record['policy_verdict']}"
+                    )
+                except Exception as exc:
+                    utc_log(f"[injector] adaptation ERROR={type(exc).__name__}: {exc}")
+                pending_scenario = new_name
+
             if interval > 0:
                 if stop_event is None:
                     time.sleep(interval)
@@ -172,12 +226,16 @@ def main() -> None:
     parser.add_argument("--target")
     parser.add_argument("--topic")
     parser.add_argument("--run-tag", default="E2")
+    parser.add_argument("--adaptive", action="store_true",
+                        help="E7: rotate technique on the same chain after the victim is isolated")
+    parser.add_argument("--chain-id")
     args = parser.parse_args()
     scenarios = tuple(s.strip() for s in args.scenarios.split(",") if s.strip())
     run_injector(
         str(args.db), host=args.host, port=args.port, interval=args.interval,
         count=args.count, scenarios=scenarios or SCENARIOS, injector_id=args.injector_id,
         scenario=args.scenario, target=args.target, topic=args.topic, run_tag=args.run_tag,
+        adaptive=args.adaptive, chain_id=args.chain_id,
     )
 
 

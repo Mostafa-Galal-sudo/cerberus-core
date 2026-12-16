@@ -116,6 +116,43 @@ CREATE TABLE IF NOT EXISTS isolations (
 );
 
 CREATE INDEX IF NOT EXISTS idx_isolations_dev ON isolations (device_id, status);
+
+-- E5: observed transport/security control decisions. These are broker,
+-- endpoint, and modelled-PSK outcomes; response still goes through PolicyGate
+-- and the paired verdict is stored here.
+CREATE TABLE IF NOT EXISTS security_events (
+    id             INTEGER PRIMARY KEY AUTOINCREMENT,
+    ts_utc         TEXT    NOT NULL,
+    control        TEXT    NOT NULL,
+    actor          TEXT    NOT NULL,
+    subject        TEXT    NOT NULL,
+    outcome        TEXT    NOT NULL,
+    reason         TEXT    NOT NULL,
+    policy_verdict TEXT,
+    policy_reason  TEXT,
+    evidence_json  TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_sec_ev_control ON security_events (control, ts_utc);
+CREATE INDEX IF NOT EXISTS idx_sec_ev_outcome ON security_events (outcome);
+
+-- E7: adversarial adaptation decisions. One row per scenario switch, with the
+-- PolicyGate verdict for the re-fire and the chain it belongs to.
+CREATE TABLE IF NOT EXISTS adaptation_events (
+    id                INTEGER PRIMARY KEY AUTOINCREMENT,
+    ts_utc            TEXT    NOT NULL,
+    correlation_id    TEXT    NOT NULL,
+    injector_id       TEXT    NOT NULL,
+    device_id         TEXT    NOT NULL,
+    previous_scenario TEXT,
+    new_scenario      TEXT    NOT NULL,
+    trigger           TEXT    NOT NULL,
+    outcome           TEXT    NOT NULL,
+    policy_verdict    TEXT,
+    details_json      TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_adapt_corr ON adaptation_events (correlation_id, ts_utc);
 """
 
 

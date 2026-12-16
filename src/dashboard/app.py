@@ -17,8 +17,10 @@ from starlette.concurrency import run_in_threadpool
 from src.agents import build_health_status
 from src.capture import CaptureError, latest_capture_status
 from src.incidents import IncidentStore
+from src.live.adaptive import adaptation_summary, list_adaptations
 from src.policy import AuditLogger, PolicyGate
 from src.response import IsolationRegistry, release_device
+from src.security.events import list_security_events, security_summary
 from src.simulator.devices import PROFILES
 from src.storage.db import get_db_path, open_db, protocol_counts, total_events
 
@@ -177,7 +179,22 @@ def _build_snapshot(conn, gate: PolicyGate) -> dict[str, Any]:
         "counts": protocol_counts(conn),
         "attack_labels": protocol_labels,
     }
-    return {"kpis": kpis, "devices": devices, "series": series, "protocols": protocols}
+    security = {
+        **security_summary(conn),
+        "recent": list_security_events(conn, limit=20),
+    }
+    adaptation = {
+        **adaptation_summary(conn),
+        "recent": list_adaptations(conn, limit=20),
+    }
+    return {
+        "kpis": kpis,
+        "devices": devices,
+        "series": series,
+        "protocols": protocols,
+        "security": security,
+        "adaptation": adaptation,
+    }
 
 
 def create_app(db_path: str | Path | None = None) -> FastAPI:
@@ -217,12 +234,33 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
             },
             "providers": providers,
             "protocol_events": snap["protocols"]["counts"],
+            "security_events": snap["security"]["by_control"],
+            "adaptation_events": snap["adaptation"]["total"],
             **snap["kpis"],
         }
 
     @app.get("/api/overview")
     def overview() -> dict[str, Any]:
         return _build_snapshot(conn, gate)
+
+    @app.get("/api/security")
+    def security(control: str | None = None, limit: int = Query(default=50, ge=1, le=200)) -> dict[str, Any]:
+        """E5 transport/security control read-back plus the paired gate verdicts."""
+        return {
+            "summary": security_summary(conn),
+            "events": list_security_events(conn, control=control, limit=limit),
+        }
+
+    @app.get("/api/adaptation")
+    def adaptation(
+        correlation_id: str | None = None,
+        limit: int = Query(default=50, ge=1, le=200),
+    ) -> dict[str, Any]:
+        """E7 adversarial adaptation read-back: chain switches and gate verdicts."""
+        return {
+            "summary": adaptation_summary(conn),
+            "events": list_adaptations(conn, correlation_id=correlation_id, limit=limit),
+        }
 
     @app.get("/api/protocols")
     def protocols() -> dict[str, Any]:

@@ -25,6 +25,8 @@ from src.policy import PolicyGate
 from src.simulator.devices import PROFILES
 from src.storage import db
 
+from .adaptive import latest_adaptation_seq
+
 HOST = "127.0.0.1"
 PORT = 1883
 _SEVERITY_RANK = {"low": 1, "medium": 2, "high": 3, "critical": 4}
@@ -63,6 +65,8 @@ class LiveDetectionWorker:
         # E2: one incident chain per correlation ID even if one attack batch is
         # split across several polls or the same device is attacked again.
         self._dispatched_correlations: set[str] = set()
+        # E7: the highest adaptation sequence already dispatched per chain.
+        self._handled_adaptation: dict[str, int] = {}
         self._fitted = False
         self._baseline_payload_max = 0.0
         self._baseline_devices: set[str] = set()
@@ -271,16 +275,32 @@ class LiveDetectionWorker:
             dispatched = 0
             for detection in self._fanout_groups(candidates):
                 corr_key = ",".join(detection["correlation_ids"])
-                if corr_key in self._dispatched_correlations:
+                seq = max(
+                    (
+                        latest_adaptation_seq(self.conn, str(corr))
+                        for corr in detection["correlation_ids"]
+                    ),
+                    default=0,
+                )
+                handled = self._handled_adaptation.get(corr_key, 0)
+                if corr_key in self._dispatched_correlations and seq <= handled:
                     continue
+                if seq > 0:
+                    detection["adaptation_seq"] = seq
+                    detection["detection_ref"] = (
+                        f"{detection['detection_ref']}-adapt{seq}"
+                    )
+                    detection.setdefault("window_meta", {})["adaptation_seq"] = seq
                 result = self.defense.investigate(detection)
                 self._dispatched_correlations.add(corr_key)
+                self._handled_adaptation[corr_key] = max(seq, handled)
                 dispatched += 1
                 utc_log(
                     f"[worker] fanout incident={result.incident.id} "
                     f"correlation={corr_key} "
                     f"injector={','.join(detection['injector_ids']) or 'none'} "
                     f"device={detection['device_id']} severity={detection['severity']} "
+                    f"adaptation_seq={seq} "
                     f"status={result.incident.status} "
                     f"isolated={bool(result.isolation and result.isolation.executed)}"
                 )

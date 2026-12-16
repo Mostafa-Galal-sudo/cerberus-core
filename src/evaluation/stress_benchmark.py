@@ -7,7 +7,9 @@ human-readable Markdown report under ``results/``:
 - ollama: real local provider latency, JSON validity, tool-call reliability
 - dataset: sampled CICIoT2023 detection benchmark (no leakage, file-level split)
 - protocol: labelled HTTP/CoAP/DNS E4 detection benchmark and dashboard read-back
+- security: real loopback mTLS MQTT ACLs, HTTP token/rate limits, modelled CoAP PSK
 - live: real ``demo.ps1 -Live -ConcurrentInjectors N`` run and DB forensics
+- adaptation: E7 deterministic scenario rotation, gate verdicts, and chain reopen
 - capture: real ``demo.ps1 -Live -Capture`` run, pcap forensics, and dashboard read-back
 
 Every section has hard gates. A failing gate makes the process exit non-zero.
@@ -469,6 +471,218 @@ def _parse_ts(raw: str) -> datetime:
     return datetime.fromisoformat(raw.replace("Z", "+00:00"))
 
 
+def security_section() -> dict[str, Any]:
+    """Hard-gated E5 benchmark: real loopback mTLS broker, HTTP guard, modelled PSK."""
+    from fastapi.testclient import TestClient
+
+    from src.dashboard import create_app
+    from src.security.controls import run_security_controls
+    from src.security.events import security_summary
+    from src.storage.db import open_db
+
+    with tempfile.TemporaryDirectory() as tmp:
+        db_path = Path(tmp) / "e5.db"
+        try:
+            result = run_security_controls(db_path)
+        except Exception as exc:  # broker or OpenSSL tooling unavailable
+            return {
+                "skipped": True,
+                "reason": f"{type(exc).__name__}: {str(exc)[:260]}",
+                "gates": {},
+            }
+        metrics = result["metrics"]
+        conn = open_db(db_path)
+        summary = security_summary(conn)
+        conn.close()
+        app = create_app(db_path=db_path)
+        with TestClient(app) as client:
+            api = client.get("/api/security").json()
+            health = client.get("/api/health").json()
+
+    mqtt = metrics.get("mqtt", {})
+    mqtt_scenarios = {row["name"]: bool(row["passed"]) for row in mqtt.get("scenarios", [])}
+    http = metrics.get("http", {})
+    coap = metrics.get("coap_modelled", {})
+    metrics_out = {
+        "http_statuses": http.get("statuses", {}),
+        "http_accepted": http.get("accepted"),
+        "http_rejections": http.get("rejections"),
+        "http_protocol_rows": http.get("protocol_http_rows"),
+        "coap_modelled": {
+            name: {"accepted": row["accepted"], "on_wire_dtls": row["on_wire_dtls"]}
+            for name, row in coap.items()
+        },
+        "mqtt_scenarios": mqtt_scenarios,
+        "mqtt_port": mqtt.get("port"),
+        "security_events": metrics.get("security_events", {}),
+        "isolations_created": metrics.get("isolations_created"),
+        "dashboard_event_count": len(api.get("events", [])),
+        "dashboard_by_control": api.get("summary", {}).get("by_control", {}),
+        "health_security_events": health.get("security_events", {}),
+    }
+    gates = dict(result["gates"])
+    gates["dashboard_reads_same_security_counts"] = (
+        api.get("summary", {}).get("by_control", {}) == summary["by_control"]
+        and health.get("security_events", {}) == summary["by_control"]
+    )
+    gates["dashboard_lists_security_events"] = (
+        len(api.get("events", [])) == summary["total"] and summary["total"] > 0
+    )
+    gates["mqtt_acl_scenarios_all_pass"] = (
+        bool(mqtt_scenarios) and all(mqtt_scenarios.values())
+    )
+    gates["coap_no_dtls_overclaim"] = bool(coap) and all(
+        row["on_wire_dtls"] is False for row in coap.values()
+    )
+    return {"metrics": metrics_out, "gates": gates}
+
+
+def adaptation_section() -> dict[str, Any]:
+    """Hard-gated E7 benchmark: deterministic rotation, gate verdicts, chain reopen."""
+    from datetime import timedelta
+
+    from src.agents.defense_agent import DefenseAgent
+    from src.agents.provider import ProviderAdapter
+    from src.incidents import IncidentStore
+    from src.live.adaptive import (
+        adaptation_summary,
+        latest_adaptation_seq,
+        list_adaptations,
+        next_scenario,
+        record_adaptation,
+    )
+    from src.live.worker import LiveDetectionWorker
+    from src.policy import PolicyGate
+    from src.response.isolate import isolate_device
+    from src.storage.db import open_db, save_event, utc_now
+
+    target, topic, chain = "esp32_temp_01", "lab/room1/climate", "E7-bench-chain"
+
+    def _incident_count(conn) -> int:
+        return int(
+            conn.execute(
+                "SELECT COUNT(*) FROM incidents WHERE device_id = ?", (target,)
+            ).fetchone()[0]
+        )
+
+    with tempfile.TemporaryDirectory() as tmp:
+        db_path = Path(tmp) / "e7.db"
+        conn = open_db(db_path)
+        try:
+            gate = PolicyGate(conn=conn)
+
+            def write_batch(scenario: str, payload_size: int) -> None:
+                # One burst inside a short span, so the live burst rule fires.
+                base = datetime.now(timezone.utc)
+                for i in range(12):
+                    save_event(
+                        conn,
+                        {
+                            "ts_utc": (base + timedelta(milliseconds=i * 60)).isoformat(
+                                timespec="milliseconds"
+                            ),
+                            "device_id": target,
+                            "device_type": "climate",
+                            "topic": topic,
+                            "qos": 0,
+                            "payload_size": payload_size,
+                            "payload_preview": '{"scenario":"%s"}' % scenario,
+                            "direction": "publish",
+                            "correlation_id": chain,
+                            "injector_id": "e7-inj-1",
+                        },
+                    )
+
+            worker = LiveDetectionWorker(conn, interval=0.0, cooldown=0.0, fanout=True)
+            worker.defense = DefenseAgent(conn, gate, IncidentStore(conn))
+            # Deterministic fallback: no provider key in this benchmark.
+            worker.defense.adapter = ProviderAdapter(role="defense", env={})
+
+            write_batch("flood", 190)
+            first_dispatch = worker.poll_once()
+            after_first = _incident_count(conn)
+
+            iso = isolate_device(
+                conn, gate, target, actor="defense",
+                reason="E7 benchmark: victim isolated before rotation", ttl_sec=300,
+            )
+
+            record = record_adaptation(
+                conn, gate,
+                correlation_id=chain, injector_id="e7-inj-1", device_id=target,
+                previous_scenario="flood", new_scenario=next_scenario("flood"),
+                trigger="victim_isolated", topic=topic,
+            )
+            write_batch("bloat", 1400)
+            second_dispatch = worker.poll_once()
+            after_second = _incident_count(conn)
+
+            # A third poll with no new telemetry must not duplicate the chain.
+            third_dispatch = worker.poll_once()
+            after_third = _incident_count(conn)
+
+            seq = latest_adaptation_seq(conn, chain)
+            rows = list_adaptations(conn, correlation_id=chain)
+            summary = adaptation_summary(conn)
+            chain_events = conn.execute(
+                "SELECT ie.incident_id, ie.details_json FROM incident_events ie "
+                "JOIN incidents i ON i.id = ie.incident_id "
+                "WHERE i.device_id = ? AND ie.kind = 'detection' "
+                "ORDER BY ie.id",
+                (target,),
+            ).fetchall()
+            ordered = conn.execute(
+                "SELECT detection_ref FROM incidents "
+                "WHERE device_id = ? ORDER BY created_utc",
+                (target,),
+            ).fetchall()
+        finally:
+            conn.close()
+
+    detection_refs = [str(row[0]) for row in ordered]
+    chain_in_evidence = [chain in str(row[1] or "") for row in chain_events]
+    metrics = {
+        "chain": chain,
+        "adaptation_seq": seq,
+        "adaptation_rows": rows,
+        "adaptation_summary": summary,
+        "chain_event_incidents": [str(row[0]) for row in chain_events],
+        "first_dispatch": first_dispatch,
+        "second_dispatch": second_dispatch,
+        "third_dispatch": third_dispatch,
+        "incidents_after_first": after_first,
+        "incidents_after_second": after_second,
+        "incidents_after_third": after_third,
+        "detection_refs": detection_refs,
+        "chain_in_evidence": chain_in_evidence,
+        "isolation_executed": bool(iso.executed),
+        "adaptation_verdict": record["policy_verdict"],
+    }
+    gates = {
+        "adaptation_recorded_once": seq == 1 and len(rows) == 1,
+        "adaptation_has_policy_verdict": record["policy_verdict"] in {"ALLOW", "DENY"},
+        "every_adaptation_has_verdict": summary["unpaired_decisions"] == 0,
+        "scenario_rotated_deterministically": (
+            record["previous_scenario"] == "flood"
+            and record["new_scenario"] == "bloat"
+            and rows[0]["new_scenario"] == "bloat"
+        ),
+        "victim_was_isolated": bool(iso.executed),
+        "first_poll_opened_incident": after_first >= 1 and first_dispatch >= 1,
+        "chain_reopened_after_adaptation": (
+            after_second == after_first + 1 and second_dispatch == 1
+        ),
+        "no_duplicate_without_new_telemetry": (
+            third_dispatch == 0 and after_third == after_second
+        ),
+        "same_chain_in_both_incidents": all(chain_in_evidence) and len(chain_in_evidence) >= 2,
+        "second_incident_marked_adaptation": (
+            len(detection_refs) >= 2 and detection_refs[-1].endswith("-adapt1")
+        ),
+    }
+    return {"metrics": metrics, "gates": gates}
+
+
 def live_section(injectors: int, seconds: int) -> dict[str, Any]:
     powershell = shutil.which("powershell") or shutil.which("powershell.exe")
     if not powershell:
@@ -748,14 +962,16 @@ def main() -> int:
         "ollama": lambda: ollama_section(args.ollama_requests),
         "dataset": lambda: dataset_section(args.dataset_rows),
         "protocol": protocol_section,
+        "security": security_section,
         "live": lambda: live_section(args.live_injectors, args.live_seconds),
         "capture": lambda: capture_section(
             args.live_injectors, args.live_seconds,
             args.capture_seconds or (args.live_seconds + 30),
         ),
+        "adaptation": adaptation_section,
     }
     results = {"generated_utc": utcnow(), "sections": {}}
-    for name in ("adapter", "ollama", "dataset", "protocol", "live", "capture"):
+    for name in ("adapter", "ollama", "dataset", "protocol", "security", "live", "capture", "adaptation"):
         if name in enabled:
             print(f"[stress] running {name} ...", flush=True)
             results["sections"][name] = runners[name]()

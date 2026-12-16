@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 import socket
 import sqlite3
 import time
@@ -54,6 +55,20 @@ def _broker_available() -> bool:
             return True
     except OSError:
         return False
+
+
+def test_live_client_ids_are_pid_scoped(tmp_path):
+    """A leftover stack must not be able to steal a new run's broker session."""
+    client, conn = build_client(str(tmp_path / "pid.db"))
+    try:
+        assert client._client_id.decode() == f"cerberus_subscriber_live_{os.getpid()}"
+        custom, custom_conn = build_client(str(tmp_path / "custom.db"), client_id="explicit_test")
+        try:
+            assert custom._client_id.decode() == "explicit_test"
+        finally:
+            custom_conn.close()
+    finally:
+        conn.close()
 
 
 @pytest.mark.skipif(not _broker_available(), reason="local Mosquitto broker not available")
@@ -207,6 +222,10 @@ def test_demo_launcher_wires_live_mode_without_removing_c3_default():
     assert "src.live.injector" in script
     assert "src.live.summary" in script
     assert "lp.run(cycles=3, interval=0.5, attack_count=20)" in script
+    # A venv launcher can re-exec, so stopping only the launcher leaves orphans.
+    assert "Stop-ProcessTree" in script
+    assert "ParentProcessId=$ProcessId" in script
+    assert "leftover live-stack process" in script
 
 
 def test_open_db_migrates_legacy_mqtt_events_with_correlation_columns(tmp_path):

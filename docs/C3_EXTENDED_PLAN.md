@@ -1,6 +1,6 @@
 # C3-Extended
 
-**Status:** E1, E2, and E6 implemented with live lab evidence; E3 implemented and mock-verified, with live keyed verification and the two-provider A/B comparison still blocked on credentials; E4 implemented with labelled in-process HTTP/CoAP/DNS telemetry and per-protocol detectors; E5 and E7 remain proposed scope only. No dates or durations are attached.
+**Status:** E1, E2, E6, E4, E5, and E7 are implemented with live lab evidence; E3 is implemented and mock-verified, with live keyed verification and the two-provider A/B comparison still blocked on credentials. No dates or durations are attached.
 **Relationship to C3:** extends the already-completed Checkpoint 3 without modifying or replacing its evidence.
 **Mode:** simulation-only. Isolated lab traffic, no physical ESP32, no RF/CSI/SDR measurements, no external network targets.
 
@@ -89,6 +89,46 @@
 - Evidence and measured results are recorded in `docs/PROGRESS.md` and
   `results/STRESS_BENCHMARK.md`.
 
+### E5 — Protocol security controls — implemented
+
+- `.\demo.ps1 -Live -SecurityControls` is opt-in and requires `-Live`; default paths are unchanged.
+- `src/security/mqtt_tls.py` starts a second, isolated Mosquitto instance on `127.0.0.1:8883`
+  (next free loopback port if 8883 is busy) with `require_certificate true` and
+  `use_identity_as_username true`, so the client-certificate CN is the ACL identity. A generated
+  per-device ACL grants only that device's own lab topics. The legacy 1883 listener is never part of
+  this config; a gate asserts `1883` is absent from the generated broker configuration.
+- `src/security/certs.py` generates a lab CA, a server certificate, per-device client certificates,
+  and a read-only observer certificate with the local OpenSSL tooling under `data/lab/certs`
+  (git-ignored). An independent observer client verifies each publish outcome instead of trusting an
+  attacker's own acknowledgement.
+- `src/security/http_guard.py` runs a loopback-only HTTP ingest endpoint with a bearer token and a
+  sliding-window rate limit. Token failures, malformed bodies, unknown devices, and burst limits
+  return 401/400/403/429 and are never persisted as telemetry; only accepted records are written to
+  `protocol_events` with `scenario='e5_http_ingest'`.
+- `src/security/coap_psk.py` models CoAP PSK verification (HMAC plus counter replay window) and labels
+  every result `on_wire_dtls=False`; this is a modelled control, not an on-wire DTLS session.
+- `src/security/events.py` persists every outcome to `security_events`. Each denial is paired with a
+  `defense/log_alert` `PolicyGate` verdict, and the `every_denial_has_policy_verdict` gate requires
+  zero unpaired denials.
+- E5 itself never executes a privileged action. The `no_privileged_action_executed` gate requires
+  every isolation row created during the control run to be linked to a defense incident; E5 creates
+  no incidents, so an isolation can only come from the live defense worker.
+- `GET /api/security`, `/api/overview.security`, and `/api/health.security_events` expose the
+  additive E5 read-back.
+
+### E7 — Adversarial adaptation — implemented
+
+- `.\demo.ps1 -Live -Adaptive` is opt-in, single-chain, and forces the worker fan-out path.
+- `src/live/adaptive.py` defines a deterministic rotation `flood -> bloat -> rogue -> flood`. The
+  injector triggers a switch only when the victim is isolated and keeps the same target, topic,
+  correlation chain, and rate-limit bucket.
+- Every switch is authorised through `PolicyGate` (actor `attack`) and written to
+  `adaptation_events` with the previous/new scenario, trigger, outcome, verdict, and chain sequence.
+  `src/live/worker.py` reopens a new incident on the same correlation chain when the chain's
+  adaptation sequence increases, with an `-adapt<n>` detection reference.
+- `GET /api/adaptation`, `/api/overview.adaptation`, and `/api/health.adaptation_events` expose the
+  additive E7 read-back.
+
 ## Goal
 
 Turn the three-cycle demo into a continuously running simulated SOC, exercise several attacks at the same
@@ -108,8 +148,8 @@ attacks have real controls to hit, and capture the whole thing on a live local n
 same `protocol` column; they are not part of the C3-E acceptance.
 
 **Security layers belong to E5, not E4:** TLS/mTLS on MQTT (8883) with per-device topic ACLs,
-DTLS/PSK for CoAP, and auth/token/rate-limit on the lab HTTP endpoint. E4 establishes the parsers and
-detectors; E5 adds controls for the attacks to target.
+DTLS/PSK for CoAP, and auth/token/rate-limit on the lab HTTP endpoint are implemented in E5. E4
+establishes the parsers and detectors; E5 adds the controls those attacks target.
 
 ## Work items
 
@@ -119,9 +159,9 @@ detectors; E5 adds controls for the attacks to target.
 | E2 | **implemented** — Concurrent attacks: N injectors with distinct client IDs and targets, correlation ID per attack, fan-out of every detection to the defense agent | N=3/5 runs with separated incidents, no DB corruption under the existing write lock, auditable per-attack chain; evidence in `docs/PROGRESS.md` | E1 |
 | E3 | **implemented (mock-verified)** — LLM provider adapter replacing the Groq/DeepSeek-specific paths | key only in env/secret store; retry, timeout, circuit breaker, spend cap; `mode=llm/fallback` recorded per incident; A/B assignment mechanism ready. Live keyed verification and the actual two-provider comparison remain blocked on credentials. | existing C3 |
 | E4 | **implemented** — HTTP, CoAP, DNS ingestion: `protocol` column, parsers, per-protocol features, rules, and fingerprint baselines | labelled events for each protocol, hard-gated recall/FPR, dashboard read-back, and unchanged MQTT benchmark contract | E1 |
-| E5 | Protocol security controls: MQTT TLS/mTLS + topic ACLs, CoAP DTLS/PSK, lab HTTP auth + rate limits | attack scenarios run against those controls in the isolated lab; ALLOW/DENY rows in `policy_audit`; PolicyGate remains the single response path | E4 |
+| E5 | **implemented** — Protocol security controls: MQTT TLS/mTLS + topic ACLs, modelled CoAP PSK, lab HTTP auth + rate limits | attack scenarios run against those controls in the isolated lab; denial rows paired with `policy_audit` verdicts; PolicyGate remains the single response path; E5 creates no isolation | E4 |
 | E6 | **implemented** — Live local network: `tshark`/`dumpcap` capture on loopback or an isolated LAN interface via `demo.ps1 -Live -Capture` | pcap with UTC filenames plus metadata sheet; dashboard reading the same traffic being captured; no traffic aimed outside the lab; evidence in `docs/PROGRESS.md` | E1 |
-| E7 | Adversarial adaptation: attack agent changes scenario after isolation | adaptation log and proof that the loop reopened on the same incident chain | E2, E3 |
+| E7 | **implemented** — Adversarial adaptation: attack agent changes scenario after isolation | adaptation log and proof that the loop reopened on the same incident chain | E2, E3 |
 
 **Order:** E1 → E2 → E3 → E6 → E4 → E5 → E7.
 
@@ -159,15 +199,18 @@ verified working models.
 
 ## Acceptance stress gate
 
-`src/evaluation/stress_benchmark.py` is the hard gate for everything above. It runs six
+`src/evaluation/stress_benchmark.py` is the hard gate for everything above. It runs eight
 independently gated sections: adapter fault injection (bounded retry, circuit breaker, exact call
 budget, secret redaction, A/B determinism), real local Ollama calls (JSON validity and tool-call
 normalisation), a leakage-free CICIoT2023 sample, the labelled E4 protocol benchmark (per-protocol
-recall/FPR, rule activity, zero MQTT writes, dashboard read-back), a real `demo.ps1 -Live` E2 run
-with DB forensics (correlation completeness, duplicate chains, integrity, error markers, agent
-modes), and a real `demo.ps1 -Live -Capture` run with pcap, metadata, and dashboard read-back
-checks. A failing gate exits non-zero. Final numbers and the bugs this harness exposed are recorded
-in `docs/PROGRESS.md` and `results/STRESS_BENCHMARK.*`; this plan file stays free of dates and durations.
+recall/FPR, rule activity, zero MQTT writes, dashboard read-back), the E5 security controls (real
+mTLS listener, ACL denials, HTTP token/rate-limit rejections, modelled PSK labelling, paired gate
+verdicts, zero E5 isolations), a real `demo.ps1 -Live` E2 run with DB forensics (correlation
+completeness, duplicate chains, integrity, error markers, agent modes), a real
+`demo.ps1 -Live -Capture` run with pcap, metadata, and dashboard read-back checks, and the E7
+adaptation chain (deterministic rotation, gate verdicts, same-chain incident reopen). A failing gate
+exits non-zero. Final numbers and the bugs this harness exposed are recorded in
+`docs/PROGRESS.md` and `results/STRESS_BENCHMARK.*`; this plan file stays free of dates and durations.
 
 ## Evidence discipline
 

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import random
 from datetime import datetime, timedelta, timezone
 
@@ -49,7 +50,11 @@ def publish_seed(count: int, span_seconds: float, host: str = HOST, port: int = 
     timestamps. The cadence matches `traffic_gen` so the worker's baseline sees
     realistic gaps instead of an artificial uniform sequence.
     """
-    client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id="cerberus_seed_live")
+    # PID-scoped: two stacks must never collapse onto one broker session.
+    client = mqtt.Client(
+        mqtt.CallbackAPIVersion.VERSION2,
+        client_id=f"cerberus_seed_live_{os.getpid()}",
+    )
     client.connect(host, port, keepalive=30)
     client.loop_start()
     state = traffic_gen.init_state(PROFILES)
@@ -86,7 +91,7 @@ def run_continuous(db_path: str, host: str = HOST, port: int = PORT) -> None:
         host=host,
         port=port,
         persist=False,
-        client_id=CLIENT_ID,
+        client_id=f"{CLIENT_ID}_{os.getpid()}",
     )
 
 

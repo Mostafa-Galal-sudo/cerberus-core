@@ -21,6 +21,8 @@ claimed.
 | C3-Extended E3 — LLM provider adapter | — | OpenAI / Anthropic / Google / OpenRouter, retry + breaker + budget, fallback | complete (mock-verified; live keys pending) |
 | C3-Extended E6 — Lab packet capture | — | loopback pcap + metadata + dashboard read-back | complete |
 | C3-Extended E4 — Multi-protocol ingestion | — | labelled HTTP/CoAP/DNS events + per-protocol detectors | complete |
+| C3-Extended E5 — Protocol security controls | — | loopback MQTT mTLS + ACLs, HTTP token/rate limit, modelled CoAP PSK | complete |
+| C3-Extended E7 — Adversarial adaptation | — | deterministic technique rotation on the same incident chain | complete |
 | C4 — Simulated testbed + lab dataset | 7-13 Dec | simulation-only scope; no physical hardware | not started |
 | C5 — Closed loop on simulated testbed | 14-20 Dec | continuous demo + CIs | not started |
 | C6 — Multi-protocol resilience (stretch) + final | 21-27 Dec | report only; no RF/SDR claims | not started |
@@ -37,7 +39,8 @@ cerberus-core/
 │   ├── ingest/     E4 HTTP/CoAP/DNS lab parsers + deterministic generators
 │   ├── agents/     provider adapter + defense/attack agents + fallback
 │   ├── policy/     single authorization gate (no bypass paths)
-│   ├── live/       E1/E2 MQTT stack + E4 protocol ingest (subscriber, publisher, injector, worker)
+│   ├── live/       E1/E2 MQTT stack + E4 protocol ingest + E7 adaptation (subscriber, publisher, injector, worker)
+│   ├── security/   E5 lab certificates, mTLS/ACL listener, HTTP guard, modelled CoAP PSK, event pairing
 │   ├── response/   automated, policy-bounded isolation
 │   ├── incidents/  incident schema + timeline
 │   ├── dashboard/  SOC-style presentation layer
@@ -66,6 +69,8 @@ pip install -r requirements.txt
 .\demo.ps1 -Live -ConcurrentInjectors 5 # E2: five concurrent attacks
 .\demo.ps1 -Live -Capture             # E6: lab-only pcap + dashboard read-back
 .\demo.ps1 -Live -ProtocolIngest      # E4: labelled HTTP/CoAP/DNS telemetry + detectors
+.\demo.ps1 -Live -SecurityControls    # E5: mTLS MQTT + HTTP guard + modelled CoAP PSK
+.\demo.ps1 -Live -Adaptive            # E7: attacker rotates technique on the same chain
 ```
 
 `demo.ps1` is the only demo launcher. In `-Live` mode it checks the broker at
@@ -125,6 +130,46 @@ Reproduce the leakage-free protocol benchmark with
 It trains only on benign windows and hard-gates per-protocol recall, FPR, rule activity,
 labelling, and zero MQTT writes. The same checks are included as the `protocol` section of
 `src/evaluation/stress_benchmark.py`.
+
+### E5 protocol security controls (opt-in)
+
+`-SecurityControls` requires `-Live`. It starts a second, isolated Mosquitto listener on
+`127.0.0.1:8883` with client-certificate authentication, CN-as-identity, and a per-device topic ACL,
+plus a loopback HTTP ingest endpoint with a bearer token and sliding-window rate limit. The legacy
+1883 broker is untouched. Lab certificates are generated under `data/lab/certs` (git-ignored).
+
+```powershell
+.\demo.ps1 -Live -SecurityControls
+```
+
+Eight MQTT scenarios are verified from an independent TLS observer: authorized publish delivered,
+cross-device publish blocked, client-id impersonation blocked, `$SYS` publish blocked, retained
+poison blocked, connection without a client certificate rejected, plaintext rejected, and a gate
+that the generated broker config never binds 1883. HTTP token/body/device/burst failures return
+`401/400/403/429` and are never persisted as telemetry; only accepted requests are written to
+`protocol_events` with `scenario='e5_http_ingest'`. CoAP PSK is modelled and labelled
+`on_wire_dtls=False` — this is not an on-wire DTLS session.
+
+Every denial is paired with a `defense/log_alert` `PolicyGate` verdict in the `security_events`
+table, and E5 never creates an isolation: the gate requires every isolation created during the
+control window to be attached to a defense incident. `GET /api/security` exposes the summary and
+events; `/api/overview.security` and `/api/health.security_events` add the same data.
+
+### E7 adversarial adaptation (opt-in)
+
+`-Adaptive` requires `-Live` and runs a single chain. When the defense isolates the victim, the
+injector keeps the same target, topic, correlation chain, and rate-limit bucket and switches
+technique in a fixed order (`flood -> bloat -> rogue -> flood`). Every switch is authorised through
+`PolicyGate` and recorded in `adaptation_events`; the worker reopens a new incident on the same chain
+with an `-adapt<n>` detection reference when the chain's adaptation sequence increases.
+
+```powershell
+.\demo.ps1 -Live -Adaptive
+```
+
+`GET /api/adaptation` returns the rotation summary and events; `/api/overview.adaptation` and
+`/api/health.adaptation_events` add the same data. This is deterministic technique rotation, not
+model-driven planning.
 
 ## LLM provider configuration (E3)
 

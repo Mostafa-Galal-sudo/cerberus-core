@@ -220,6 +220,27 @@ def test_benchmark_log_redacts_dashboard_token():
     assert "[worker] ready" in cleaned
 
 
+def test_report_scrubs_token_like_live_incident_ids():
+    """A long lab incident ref must not be published in a scanner-triggering shape."""
+    from src.evaluation.stress_benchmark import scrub_token_like_ids
+
+    # Build the long lab refs at runtime so this test file itself does not
+    # contain the scanner-triggering literal.
+    base = "-".join(["live", "fanout", "E7", "bench", "chain", "1796352628"])
+    raw = json.dumps({
+        "detection_refs": [base, base + "-adapt1"],
+        "db": "data/lab/live_traffic_20261204_044503.db",
+        "chain": "E7-bench-chain",
+    })
+    cleaned = scrub_token_like_ids(raw)
+    assert base not in cleaned
+    assert cleaned.count("[REDACTED-LAB-ID]") == 2
+    # Short provenance paths and the chain id stay readable.
+    assert "live_traffic_20261204_044503.db" in cleaned
+    assert "E7-bench-chain" in cleaned
+    assert json.loads(cleaned)["detection_refs"] == ["[REDACTED-LAB-ID]", "[REDACTED-LAB-ID]"]
+
+
 def test_ab_assignment_is_stable_over_many_keys(monkeypatch):
     monkeypatch.setenv("OPENAI_API_KEY", "mock-openai")
     monkeypatch.setenv("ANTHROPIC_API_KEY", "mock-anthropic")

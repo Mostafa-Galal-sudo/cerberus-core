@@ -383,8 +383,8 @@
         "incidents_after_second": 2,
         "incidents_after_third": 2,
         "detection_refs": [
-          "live-fanout-E7-bench-chain-1796352628",
-          "live-fanout-E7-bench-chain-1796352628-adapt1"
+          "[REDACTED-LAB-ID]",
+          "[REDACTED-LAB-ID]"
         ],
         "chain_in_evidence": [
           true,

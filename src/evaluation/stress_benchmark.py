@@ -76,6 +76,20 @@ def sanitise_log(text: str) -> str:
     return redact_secrets(cleaned)
 
 
+# Long ``live-...`` / ``live_...`` lab identifiers (for example
+# ``live-fanout-<chain>-<suffix>-adapt1``) are deterministic incident references,
+# not credentials, but their shape trips host secret scanners (GitHub flagged one
+# as a GoCardless token). Mask them in generated reports so the published evidence
+# stays scanner-clean; the full identifier remains in the local lab DB.
+_TOKEN_LIKE_LAB_ID = re.compile(
+    r"(?<![A-Za-z0-9_-])live[_-][A-Za-z0-9_-]{30,}(?![A-Za-z0-9_-])"
+)
+
+
+def scrub_token_like_ids(text: str) -> str:
+    return _TOKEN_LIKE_LAB_ID.sub("[REDACTED-LAB-ID]", text or "")
+
+
 class _Completions:
     def __init__(self, outcomes: list[Any]):
         self.outcomes = list(outcomes)
@@ -935,6 +949,9 @@ def render(results: dict[str, Any], args: argparse.Namespace) -> str:
         "- Protocol section generates labelled HTTP/CoAP/DNS events, checks recall/FPR per protocol, and confirms MQTT rows and detector contracts are unchanged.",
         "- Live section runs `demo.ps1 -Live` against a fresh SQLite DB and inspects it afterwards.",
         "- Capture section runs `demo.ps1 -Live -Capture` and checks the pcap, sheet, and dashboard read-back.",
+        "- Long `live-...` lab incident identifiers are deterministic references, not credentials; the",
+        "  report writes them as `[REDACTED-LAB-ID]` because their shape trips host secret scanners.",
+        "  Full identifiers remain in the local lab SQLite DB.",
         f"- CLI: `{args.command}`",
         "",
         f"**Overall:** {'PASS' if overall else 'FAIL'}",
@@ -979,8 +996,10 @@ def main() -> int:
     RESULTS_DIR.mkdir(parents=True, exist_ok=True)
     json_path = RESULTS_DIR / f"{args.out}.json"
     md_path = RESULTS_DIR / f"{args.out}.md"
-    json_path.write_text(json.dumps(results, indent=2, ensure_ascii=False), encoding="utf-8")
-    md_path.write_text(render(results, args), encoding="utf-8")
+    report_json = scrub_token_like_ids(json.dumps(results, indent=2, ensure_ascii=False))
+    report_md = scrub_token_like_ids(render(results, args))
+    json_path.write_text(report_json, encoding="utf-8")
+    md_path.write_text(report_md, encoding="utf-8")
 
     failures = []
     for name, section in results["sections"].items():

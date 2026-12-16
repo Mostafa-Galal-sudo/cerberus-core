@@ -282,7 +282,7 @@ involved.
 |------|--------|----------|
 | Rotation logic | Fixed order `flood -> bloat -> rogue -> flood` on the same target, topic, correlation chain, and rate-limit bucket, triggered by an active victim isolation. | `src/live/adaptive.py`; `tests/test_adaptive_e7.py` |
 | PolicyGate path | Every switch is authorised through `PolicyGate` (actor `attack`) before the next technique is injected; the verdict is stored with the adaptation row. | live DB: 10/10 `policy_verdict=ALLOW`, `outcome=reopened` |
-| Same-chain reopen | The worker reopens an incident on the same correlation chain when the chain's adaptation sequence increases, recording `-adapt<n>` in the detection reference. | live DB incidents: base `live-fanout-E7-chain-esp32_temp_01-...`, then `-adapt1` … `-adapt10`, all `mitigated` |
+| Same-chain reopen | The worker reopens an incident on the same correlation chain when the chain's adaptation sequence increases, recording `-adapt<n>` in the detection reference. | live DB incidents: base `live-fanout-…` reference, then `…-adapt1` … `…-adapt10`, all `mitigated` |
 | Dashboard read-back | `/api/adaptation` plus `overview.adaptation` and `health.adaptation_events`. | `src/dashboard/app.py`; `tests/test_adaptive_e7.py` |
 | Live E7 run | 10 deterministic switches in one run, chain `E7-chain-esp32_temp_01`, sequences 1–10, no gap in the rotation order. | `data/lab/live_traffic_20261204_042933.db`: `adaptation_events=10`; `PRAGMA integrity_check=ok`; `mqtt_events=131`, `incidents=15`, `policy_audit=96` |
 

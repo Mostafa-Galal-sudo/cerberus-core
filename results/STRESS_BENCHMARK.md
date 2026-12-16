@@ -408,8 +408,8 @@ Generated 2026-12-04T02:50:28+00:00 · simulation-only · no external targets
   "incidents_after_second": 2,
   "incidents_after_third": 2,
   "detection_refs": [
-    "live-fanout-E7-bench-chain-1796352628",
-    "live-fanout-E7-bench-chain-1796352628-adapt1"
+    "[REDACTED-LAB-ID]",
+    "[REDACTED-LAB-ID]"
   ],
   "chain_in_evidence": [
     true,
@@ -428,6 +428,7 @@ Generated 2026-12-04T02:50:28+00:00 · simulation-only · no external targets
 - Protocol section generates labelled HTTP/CoAP/DNS events, checks recall/FPR per protocol, and confirms MQTT rows and detector contracts are unchanged.
 - Live section runs `demo.ps1 -Live` against a fresh SQLite DB and inspects it afterwards.
 - Capture section runs `demo.ps1 -Live -Capture` and checks the pcap, sheet, and dashboard read-back.
+- Long `live-...` lab incident identifiers are deterministic references, not credentials; the report writes them as `[REDACTED-LAB-ID]` because their shape trips host secret scanners. Full identifiers remain in the local lab SQLite DB.
 - CLI: `src/evaluation/stress_benchmark.py --sections adapter,ollama,dataset,protocol,security,live,capture,adaptation --ollama-requests 20 --dataset-rows 200 --live-injectors 5 --live-seconds 90 --capture-seconds 150`
 
 **Overall:** PASS
